@@ -23,9 +23,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Build data from SEC filings and market prices
+      # Prices, the Treasury yield and the Greenblatt ranks are rebuilt here every run.
+      # SEC filings are attempted too, but the SEC refuses requests from GitHub's servers,
+      # so that step is skipped when it fails and the figures already in data/f are kept.
+      # Refresh those from your own computer: see README.
+      - name: Build data
         env:
-          SEC_USER_AGENT: "StockAnalysis (github.com/danielmartinezd/StockAnalysis) danielmartinezd@users.noreply.github.com"
+          SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT || 'StockAnalysis danielmartinezd@users.noreply.github.com' }}
         run: python3 scripts/build_data.py
       - name: Commit data
         run: |

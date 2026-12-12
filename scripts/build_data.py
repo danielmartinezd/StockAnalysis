@@ -320,50 +320,68 @@ def write_json(path, obj):
     return True
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--facts-zip")
-    ap.add_argument("--out", default="data")
-    args = ap.parse_args()
-    out = args.out
+def load_existing(out):
+    """Fundamentals already on disk: {ticker: doc}."""
+    docs = {}
+    d = os.path.join(out, "f")
+    if os.path.isdir(d):
+        for fn in os.listdir(d):
+            if fn.endswith(".json"):
+                try:
+                    with open(os.path.join(d, fn), encoding="utf8") as f:
+                        docs[fn[:-5]] = json.load(f)
+                except ValueError:
+                    pass
+    return docs
+
+
+def build_fundamentals(out, prices, only, facts_zip):
+    """Pull annual figures from SEC EDGAR. Returns the number of company files written.
+    Raises if the SEC cannot be reached (it refuses some cloud addresses, GitHub's included)."""
+    if "@" not in UA:
+        raise RuntimeError("set SEC_USER_AGENT to your name and email, e.g. 'Jane Doe jane@example.com' (the SEC asks for this)")
     sec_hdr = {"User-Agent": UA, "Accept-Encoding": "identity"}
-
-    # 1. prices (optional: the site still works from filings alone, asking for a price)
-    old_prices = {}
-    try:
-        with open(os.path.join(out, "prices.json"), encoding="utf8") as f:
-            old_prices = json.load(f)
-    except (FileNotFoundError, ValueError):
-        pass
-    prices, prices_ok = {}, True
-    try:
-        prices = fetch_prices()
-        log("prices:", len(prices))
-        if len(prices) < 2000:
-            raise RuntimeError("price list too short")
-    except Exception as e:  # noqa: BLE001
-        log("PRICE FETCH FAILED, keeping previous prices:", e)
-        prices_ok = False
-    t10, t10_date = fetch_treasury10()
-    log("treasury 10y:", t10, t10_date)
-
-    # 2. ticker -> CIK
-    tick = json.loads(http_get(TICKERS_URL, sec_hdr))
+    tick = json.loads(http_get(TICKERS_URL, sec_hdr, tries=2))
     by_cik = {}
     for row in tick.values():
         by_cik.setdefault(int(row["cik_str"]), []).append((norm_ticker(row["ticker"]), row["title"]))
-    log("ciks with tickers:", len(by_cik))
+    log("SEC companies with tickers:", len(by_cik))
 
-    # 3. bulk company facts
-    zpath = args.facts_zip
+    def emit(cik, facts):
+        tickers = by_cik[cik]
+        co = build_company(facts)
+        if not co:
+            return 0
+        primary = tickers[0][0]
+        keep = [t for t, _ in tickers if t == primary or t in prices or (only and t in only)]
+        pr = next((prices[t] for t in keep if t in prices), None)
+        base = {"n": tickers[0][1], "cik": cik, "sec": pr[2] if pr else "", "ind": pr[3] if pr else ""}
+        for t in keep:
+            doc = {"t": t}
+            doc.update(base)
+            doc.update(co)
+            write_json(os.path.join(out, "f", t + ".json"), doc)
+        return len(keep)
+
+    written = 0
+    if only:
+        # a handful of companies: one small request each
+        wanted = {cik for cik, ts in by_cik.items() if any(t in only for t, _ in ts)}
+        for cik in sorted(wanted):
+            url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
+            try:
+                written += emit(cik, json.loads(http_get(url, sec_hdr, tries=2)))
+            except Exception as e:  # noqa: BLE001
+                log("skip", cik, e)
+            time.sleep(0.2)
+        return written
+    zpath = facts_zip
     if not zpath:
         zpath = os.path.join(os.environ.get("RUNNER_TEMP", tempfile.gettempdir()), "companyfacts.zip")
-        log("downloading company facts…")
-        subprocess.run(["curl", "-sS", "--fail", "-L", "--retry", "4", "--retry-delay", "10", "-H", f"User-Agent: {UA}",
+        log("downloading SEC company facts (about 1.3 GB)…")
+        subprocess.run(["curl", "-sS", "--fail", "-L", "--retry", "3", "--retry-delay", "10", "-H", f"User-Agent: {UA}",
                         "-o", zpath, FACTS_URL], check=True)
         log("downloaded", os.path.getsize(zpath) // 2**20, "MB")
-
-    names, changed, written, magic_rows = [], 0, 0, []
     with zipfile.ZipFile(zpath) as z:
         for info in z.infolist():
             nm = os.path.basename(info.filename)
@@ -373,66 +391,118 @@ def main():
                 cik = int(nm[3:-5])
             except ValueError:
                 continue
-            tickers = by_cik.get(cik)
-            if not tickers:
+            if cik not in by_cik:
                 continue
             try:
-                co = build_company(json.loads(z.read(info)))
+                written += emit(cik, json.loads(z.read(info)))
             except Exception as e:  # noqa: BLE001
                 log("skip", nm, e)
-                continue
-            if not co:
-                continue
-            primary = tickers[0][0]
-            keep = [t for t, _ in tickers if t == primary or t in prices]
-            pr = prices.get(primary) or next((prices[t] for t in keep if t in prices), None)
-            base = {"n": tickers[0][1], "cik": cik, "sec": pr[2] if pr else "", "ind": pr[3] if pr else ""}
-            for t in keep:
-                doc = {"t": t}
-                doc.update(base)
-                doc.update(co)
-                if write_json(os.path.join(out, "f", t + ".json"), doc):
-                    changed += 1
-                written += 1
-                names.append([t, tickers[0][1]])
-            if pr:
-                m = magic_inputs(co, pr[0])
-                sector = pr[2].lower()
-                if m and m[2] >= 100e6 and not any(x in sector for x in ("financ", "utilit", "real estate")):
-                    magic_rows.append((primary, keep, m[0], m[1]))
-    log("companies written:", written, "changed:", changed)
+    return written
 
-    # 4. Greenblatt ranks: best earnings yield = 1, best return on capital = 1, add them up
-    def ranks(idx):
-        order = sorted(range(len(magic_rows)), key=lambda i: -magic_rows[i][idx])
-        r = [0] * len(magic_rows)
-        for pos, i in enumerate(order):
-            r[i] = pos + 1
-        return r
-    ey_r, roc_r = ranks(2), ranks(3)
-    combo = sorted(range(len(magic_rows)), key=lambda i: (ey_r[i] + roc_r[i], ey_r[i]))
-    final = [0] * len(magic_rows)
-    for pos, i in enumerate(combo):
-        final[i] = pos + 1
-    magic = {}
-    for i, (_, keep, _ey, _roc) in enumerate(magic_rows):
-        for t in keep:
-            magic[t] = [ey_r[i], roc_r[i], final[i]]
 
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", default="data")
+    ap.add_argument("--stage", choices=["all", "market", "fundamentals"], default="all",
+                    help="market = prices, Treasury yield and ranks; fundamentals = SEC filings; all = both")
+    ap.add_argument("--tickers", help="comma-separated tickers: fetch only these companies from the SEC (quick)")
+    ap.add_argument("--facts-zip", help="use an already downloaded companyfacts.zip")
+    args = ap.parse_args()
+    out = args.out
+    only = {norm_ticker(t) for t in args.tickers.split(",") if t.strip()} if args.tickers else None
+    sources = {}
+
+    old_prices = {}
+    try:
+        with open(os.path.join(out, "prices.json"), encoding="utf8") as f:
+            old_prices = json.load(f)
+    except (FileNotFoundError, ValueError):
+        pass
+
+    # 1. market prices (Nasdaq screener) and the 10-year Treasury yield
+    prices = {}
+    try:
+        prices = fetch_prices()
+        if len(prices) < 2000:
+            raise RuntimeError("price list too short")
+        sources["prices"] = "ok"
+        log("prices:", len(prices))
+    except Exception as e:  # noqa: BLE001
+        sources["prices"] = "failed"
+        log("PRICES NOT REACHABLE, keeping the previous ones:", e)
+    t10, t10_date = fetch_treasury10()
+    sources["treasury"] = "ok" if t10 is not None else "failed"
+    if t10 is None:
+        t10, t10_date = old_prices.get("t10"), old_prices.get("t10Date")
+    log("treasury 10y:", t10, t10_date)
+
+    # 2. fundamentals from the SEC (optional: skipped where the SEC is not reachable)
+    if args.stage in ("all", "fundamentals"):
+        try:
+            n = build_fundamentals(out, prices, only, args.facts_zip)
+            sources["sec"] = "ok"
+            log("company files written:", n)
+        except Exception as e:  # noqa: BLE001
+            sources["sec"] = "failed"
+            log("SEC NOT REACHABLE FROM HERE, keeping the fundamentals already in data/f:", e)
+            log("Run this script on your own computer to refresh them (see README).")
+    else:
+        sources["sec"] = "skipped"
+
+    # 3. everything derived from what is on disk
+    docs = load_existing(out)
+    log("companies on disk:", len(docs))
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
-    names.sort()
-    write_json(os.path.join(out, "tickers.json"), names)
-    if prices_ok:
-        if t10 is None:
-            t10, t10_date = old_prices.get("t10"), old_prices.get("t10Date")
+    write_json(os.path.join(out, "tickers.json"), sorted([t, d.get("n", "")] for t, d in docs.items()))
+
+    if sources["prices"] == "ok":
+        # Greenblatt ranks: best earnings yield = 1, best return on capital = 1, add them up
+        by_cik = {}
+        for t, d in docs.items():
+            by_cik.setdefault(d.get("cik"), []).append(t)
+        rows = []
+        for cik, ts in by_cik.items():
+            ts.sort()
+            priced = [t for t in ts if t in prices]
+            if not priced:
+                continue
+            pr = prices[priced[0]]
+            m = magic_inputs(docs[priced[0]], pr[0])
+            sector = pr[2].lower()
+            if m and m[2] >= 100e6 and not any(x in sector for x in ("financ", "utilit", "real estate")):
+                rows.append((ts, m[0], m[1]))
+
+        def ranks(idx):
+            order = sorted(range(len(rows)), key=lambda i: -rows[i][idx])
+            r = [0] * len(rows)
+            for pos, i in enumerate(order):
+                r[i] = pos + 1
+            return r
+        ey_r, roc_r = ranks(1), ranks(2)
+        combo = sorted(range(len(rows)), key=lambda i: (ey_r[i] + roc_r[i], ey_r[i]))
+        magic = {}
+        for pos, i in enumerate(combo):
+            for t in rows[i][0]:
+                magic[t] = [ey_r[i], roc_r[i], pos + 1]
+        write_json(os.path.join(out, "magic.json"), {"asOf": today, "n": len(rows), "r": dict(sorted(magic.items()))})
         write_json(os.path.join(out, "prices.json"),
                    {"asOf": today, "t10": t10, "t10Date": t10_date,
                     "p": {t: [v[0], round(v[1])] for t, v in sorted(prices.items())}})
-        write_json(os.path.join(out, "magic.json"), {"asOf": today, "n": len(magic_rows), "r": magic})
-    write_json(os.path.join(out, "status.json"),
-               {"built": today, "companies": written, "pricesOk": prices_ok, "ranked": len(magic_rows)})
-    if written < 1000 and not args.facts_zip:
-        log("too few companies; something is wrong")
+        log("ranked for Greenblatt:", len(rows))
+
+    old_status = {}
+    try:
+        with open(os.path.join(out, "status.json"), encoding="utf8") as f:
+            old_status = json.load(f)
+    except (FileNotFoundError, ValueError):
+        pass
+    status = {"companies": len(docs),
+              "pricesAsOf": today if sources["prices"] == "ok" else old_status.get("pricesAsOf"),
+              "filingsAsOf": today if sources["sec"] == "ok" and not only else old_status.get("filingsAsOf"),
+              "sources": sources}
+    write_json(os.path.join(out, "status.json"), status)
+    log("sources:", sources)
+    if sources["prices"] != "ok" and sources["sec"] != "ok":
         sys.exit(1)
 
 

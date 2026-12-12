@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock report</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1 id="title">Stock report</h1>
+    <p><a id="back" href="index.html">← All methods</a></p>
+  </header>
+  <nav class="tabs" id="tabs" aria-label="Methods"></nav>
+  <p class="status" id="status">Loading…</p>
+
+  <div class="grid" id="report" hidden>
+    <div class="col">
+      <section class="sheet verdict" aria-live="polite">
+        <div class="co"><h2 id="coName"></h2><span class="eyebrow" id="coMeta"></span></div>
+        <div id="coFacts"></div>
+        <div class="stamp" id="stamp"></div>
+        <p id="why"></p>
+        <div class="bars" id="bars"></div>
+        <div id="kpis"></div>
+        <div class="notes" id="coNotes"></div>
+      </section>
+      <section class="sheet" id="testsBox">
+        <h2>The tests</h2>
+        <ul class="tests" id="tests"></ul>
+      </section>
+      <section class="sheet" id="tableBox" hidden>
+        <h2 id="tableCap"></h2>
+        <div class="scroll"><table id="table"></table></div>
+        <p class="note" id="tableNote" style="margin-top:10px"></p>
+      </section>
+    </div>
+    <div class="col">
+      <section class="sheet" id="inputsBox" hidden>
+        <h2>Your assumptions</h2>
+        <div class="fields" id="inputs"></div>
+        <label class="fields" style="grid-template-columns:minmax(0,1fr)"><span style="font-size:12.5px;color:var(--muted)">Share price<input id="in_price" type="number" step="any" min="0" style="margin-top:4px"></span></label>
+      </section>
+      <section class="sheet" id="workBox">
+        <h2>The working</h2>
+        <div class="work" id="work"></div>
+      </section>
+      <section class="sheet">
+        <h2>Annual figures from the filings</h2>
+        <div class="scroll"><table id="history"></table></div>
+        <p class="note" style="margin-top:10px">Per-share figures are restated for stock splits detected in the share count.</p>
+      </section>
+      <section class="sheet about">
+        <h2>Where the method comes from, and its limits</h2>
+        <div id="about"></div>
+      </section>
+    </div>
+  </div>
+  <footer id="foot"></footer>
+</div>
+
+<script src="js/core.js"></script>
+<script src="js/ui.js"></script>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); }, el = UI.el, F = SA.fmt;
+  var qs = new URLSearchParams(location.search);
+  var method = SA.method(qs.get("m")) || SA.methods[0];
+  var ticker = SA.normTicker(qs.get("t") || "");
+  var pParam = parseFloat(qs.get("p"));
+  var ctx = null, params = {};
+
+  function tabs() {
+    var nav = $("tabs"); nav.textContent = "";
+    SA.methods.forEach(function (m) {
+      var a = el("a", m.id === method.id ? "on" : null, m.name);
+      a.href = UI.reportUrl(m.id, ticker, ctx && ctx.priceIsOverride ? ctx.price : null);
+      nav.appendChild(a);
+    });
+    $("back").href = "index.html?t=" + encodeURIComponent(ticker);
+  }
+
+  function render(first) {
+    var co = ctx.co, r = method.run(ctx, params);
+    document.title = ctx.t + " · " + method.title;
+    $("title").textContent = method.title;
+    $("coName").textContent = co.name;
+    $("coMeta").textContent = ctx.t + (co.industry ? " · " + co.industry : "");
+    var facts = $("coFacts"); facts.textContent = ""; facts.appendChild(UI.companyFacts(ctx));
+    $("stamp").className = "stamp " + (r.state === "na" ? "" : r.state); $("stamp").textContent = r.stamp;
+    $("why").textContent = r.summary;
+
+    var bars = $("bars"); bars.textContent = "";
+    if (r.bars) {
+      var top = Math.max.apply(null, r.bars.map(function (b) { return b[1] > 0 ? b[1] : 0; })) || 1;
+      r.bars.forEach(function (b) {
+        var row = el("div", "bar " + b[2]); row.appendChild(el("span", null, b[0]));
+        var tr = el("div", "track"), fill = el("div", "fill"); fill.style.width = (b[1] > 0 ? Math.max(1, b[1] / top * 100) : 0) + "%"; tr.appendChild(fill); row.appendChild(tr);
+        row.appendChild(el("span", "num", F.money(b[1]))); bars.appendChild(row);
+      });
+    }
+    var k = $("kpis"); k.textContent = ""; if (r.kpis && r.kpis.length) k.appendChild(UI.kpis(r.kpis));
+    var notes = $("coNotes"); notes.textContent = ""; ctx.notes.forEach(function (n) { notes.appendChild(el("p", null, n)); });
+
+    var ul = $("tests"); ul.textContent = ""; $("testsBox").hidden = !(r.checks && r.checks.length);
+    (r.checks || []).forEach(function (x) {
+      var li = el("li", x.pass == null ? "na" : x.pass ? "pass" : "fail");
+      li.appendChild(el("span", "mark", x.pass == null ? "–" : x.pass ? "✓" : "✗"));
+      var b = el("span", null, x.label); b.appendChild(el("small", null, x.hint)); li.appendChild(b);
+      li.appendChild(el("span", "num", x.shown)); ul.appendChild(li);
+    });
+
+    $("workBox").hidden = !r.work; $("work").textContent = r.work || "";
+
+    $("tableBox").hidden = !r.table;
+    if (r.table) {
+      $("tableCap").textContent = r.table.caption; $("tableNote").textContent = r.table.note || "";
+      var tb = $("table"); tb.textContent = "";
+      var hr = tb.insertRow(); r.table.head.forEach(function (h) { hr.appendChild(el("th", null, h)); });
+      r.table.rows.forEach(function (row) {
+        var tr = tb.insertRow();
+        row.forEach(function (c, i) {
+          if (i === 0) tr.appendChild(el("th", null, c));
+          else { var td = tr.insertCell(); td.textContent = c.text; if (c.tone) td.className = c.tone; }
+        });
+      });
+    }
+
+    if (first) {
+      var box = $("inputs"); box.textContent = ""; $("inputsBox").hidden = !(r.inputs && r.inputs.length);
+      (r.inputs || []).forEach(function (inp) {
+        var l = el("label", null, inp.label), i = el("input");
+        i.type = "number"; i.step = inp.step; i.id = "in_" + inp.id; i.value = inp.value;
+        i.addEventListener("input", function () { var v = parseFloat(i.value); if (isFinite(v)) params[inp.id] = v; else delete params[inp.id]; render(false); });
+        l.appendChild(i); box.appendChild(l);
+      });
+      $("in_price").value = ctx.price || "";
+      var about = $("about"); about.textContent = "";
+      (r.notes || []).forEach(function (n) { about.appendChild(el("h3", null, n[0])); about.appendChild(el("p", null, n[1])); });
+      history(co);
+    }
+  }
+
+  function history(co) {
+    var tb = $("history"); tb.textContent = "";
+    var cols = [["Fiscal year", null], ["Revenue", "rev", F.big], ["Net income", "ni", F.big], ["EPS", "eps", F.money], ["Dividend", "dps", F.money], ["Equity", "eq", F.big], ["Long-term debt", "ltd", F.big], ["Operating cash", "cfo", F.big]];
+    var hr = tb.insertRow(); cols.forEach(function (c) { hr.appendChild(el("th", null, c[0])); });
+    for (var b = 0; b < Math.min(co.n, 10); b++) {
+      var tr = tb.insertRow(); tr.appendChild(el("th", null, co.year(b)));
+      for (var j = 1; j < cols.length; j++) tr.insertCell().textContent = cols[j][2](co.v(cols[j][1], b));
+    }
+  }
+
+  $("in_price").addEventListener("input", function () {
+    var v = parseFloat($("in_price").value);
+    if (!ctx || !(v > 0)) return;
+    ctx.price = v; ctx.priceIsOverride = v !== ctx.listedPrice; ctx.mcap = ctx.co.v("sh") ? v * ctx.co.v("sh") : null;
+    render(false); tabs();
+  });
+
+  tabs();
+  UI.footer($("foot"));
+  if (!ticker) { $("status").textContent = "No company chosen. Go back and enter one."; $("status").className = "status err"; return; }
+  SA.load(ticker, isFinite(pParam) ? pParam : null).then(function (c) {
+    ctx = c; $("status").hidden = true; $("report").hidden = false;
+    /* methods without their own assumptions still get the price box */
+    render(true); $("inputsBox").hidden = false; tabs();
+  }).catch(function (e) {
+    $("status").textContent = e && e.code === "no_data" ? "The data files have not been built yet. See the README." : "\"" + ticker + "\" is not in the data. Go back and search by company name.";
+    $("status").className = "status err";
+  });
+})();
+</script>
+</body>
+</html>
