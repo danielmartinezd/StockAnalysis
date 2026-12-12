@@ -48,6 +48,15 @@ def watchlist():
     return json.dumps(rows)[:900]
 
 
+def history(sym):
+    raw = bd.curl_get(f"https://api.nasdaq.com/api/quote/{sym}/historical?assetclass=stocks&fromdate=2016-01-01&todate=2026-12-12&limit=9999", HDR, tries=2)
+    rows = (((json.loads(raw).get("data") or {}).get("tradesTable") or {}).get("rows")) or []
+    pick = [r for r in rows if r.get("date", "").startswith("12/29/2023") or r.get("date", "").startswith("12/30/2016")]
+    return f"{len(raw)} bytes, {len(rows)} rows, newest {rows[0] if rows else None}, oldest {rows[-1] if rows else None}, picks {pick}"
+
+
+for s in ["AAPL", "NVDA"]:
+    show(f"nasdaq history {s}", lambda s=s: history(s))
 show("nasdaq watchlist (batch)", watchlist)
 show("nasdaq screener (download)", lambda: screener("&download=true"))
 show("nasdaq screener (live table)", lambda: screener(""))
