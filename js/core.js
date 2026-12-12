@@ -43,7 +43,7 @@
   SA.fmt = { money: money, big: big, pct: pct, num: num };
 
   /* ---------- data ---------- */
-  var COLS = ["rev", "ni", "ebit", "gp", "da", "capex", "cfo", "eps", "dps", "sh", "assets", "ca", "cl", "eq", "ltd", "std", "cash", "ppe", "gw", "intang"];
+  var COLS = ["rev", "ni", "ebit", "gp", "da", "capex", "cfo", "eps", "dps", "sh", "assets", "ca", "cl", "eq", "ltd", "std", "cash", "ppe", "gw", "intang", "sbc"];
 
   function Company(doc) {
     this.t = doc.t; this.name = doc.n; this.cik = doc.cik; this.sector = doc.sec || ""; this.industry = doc.ind || "";
@@ -110,8 +110,6 @@
     }
     var co = new Company(doc), notes = [];
     try { magic = await getJSON("data/magic.json"); } catch (e) { /* ranks are optional */ }
-    var hist = null;
-    try { hist = (await getJSON("data/px/" + t + ".json")).px || null; } catch (e) { /* price history is optional */ }
     var row = prices && prices.p ? prices.p[t] : null;
     var listedPrice = row ? row[0] : null, listedCap = row ? row[1] : null;
     var sh = co.v("sh");
@@ -144,7 +142,7 @@
       co: co, t: t, price: price, listedPrice: listedPrice, priceIsOverride: price !== listedPrice,
       sh: shNow || null, mcap: price && shNow ? price * shNow : null,
       t10: prices && ok(prices.t10) ? prices.t10 / 100 : null, t10Date: prices ? prices.t10Date : null,
-      px: hist, priceOld: !!(row && row[2] === 0) && price === listedPrice, stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
+      priceOld: !!(row && row[2] === 0) && price === listedPrice, stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
       magic: magic && magic.r && magic.r[t] ? { ey: magic.r[t][0], roc: magic.r[t][1], rank: magic.r[t][2], n: magic.n, asOf: magic.asOf } : null,
       magicLoaded: !!magic
     };
@@ -226,6 +224,7 @@
     doc.ppe = col(function (p) { return n0(p.ppe_net); });
     doc.gw = col(function (p) { return n0(p.goodwill); });
     doc.intang = col(function (p) { return n0(p.intangibles); });
+    doc.sbc = col(function (p) { return ok(p.sbc) ? Math.abs(p.sbc) : null; });
     return doc;
   }
 
@@ -542,74 +541,67 @@
   }
 
 
-  /* ---------- 6. Garcia: ten-year return table ---------- */
-  /* month-end close for the month a period ended in, or the month after or before it */
-  function closeAt(px, end) {
-    if (!px || !end) return null;
-    var y = +end.slice(0, 4), m = +end.slice(5, 7);
-    function key(dm) { var d = new Date(Date.UTC(y, m - 1 + dm, 1)); return d.getUTCFullYear() + "-" + ("0" + (d.getUTCMonth() + 1)).slice(-2); }
-    var v = px[key(0)]; if (!ok(v)) v = px[key(1)]; if (!ok(v)) v = px[key(-1)];
-    return ok(v) ? v : null;
-  }
+  /* ---------- 6. Garcia: the owner's cash, three scenarios, brought to today ---------- */
   function garcia(ctx, p) {
     var co = ctx.co, miss = needPrice(ctx);
     if (miss) return miss;
-    var eps = co.v("eps");
-    if (eps == null) return na("Figures missing", "The filings on record lack earnings per share, so the ten-year projection cannot be run.");
-    if (eps <= 0) return { state: "bad", stamp: "No earnings", summary: "The company lost money over the last twelve months. The table projects today's earnings forward, so it has nothing to work from.", kpis: [], checks: [], work: "", notes: garciaNotes };
-    var gr = epsGrowth(co, 10), peNow = ctx.price / eps;
-    /* average P/E: price at each period end over that period's EPS, for up to ten past periods */
-    var pes = [];
-    for (var b = 0; b < co.n; b++) {
-      var e = co.v("eps", b), c = closeAt(ctx.px, co.fy[co.n - 1 - b]);
-      if (e > 0 && c) { var x = c / e; if (x <= 100) pes.push(x); }
-    }
-    var peAvg = pes.length >= 5 ? avg(pes) : null;
+    var cfo = co.v("cfo"), capex = co.v("capex"), sbc = co.v("sbc"), sh = ctx.sh;
+    if (cfo == null || !sh) return na("Figures missing", "The filings on record lack cash from operations or a share count, so the owner's cash cannot be worked out.");
+    var owner = cfo - (capex || 0) - (sbc || 0);
+    var gr = epsGrowth(co, 5), past = gr ? gr.rate * 100 : null;
+    function half(x) { return Math.round(x * 2) / 2; }
+    /* scenario growth rates are this page's assumptions: his video shows 7% for Apple but not how he sets it */
+    var baseDef = past != null ? half(Math.max(0, Math.min(10, past * 0.7))) : 3;
+    var badDef = half(baseDef / 2), goodDef = past != null ? half(Math.max(baseDef + 1, Math.min(15, past))) : 6;
     p = p || {};
-    var gDef = gr ? Math.round(gr.rate * 1000) / 10 : 0, peDef = Math.round((peAvg != null ? peAvg : peNow) * 10) / 10;
-    var g = (ok(p.g) ? p.g : gDef) / 100, pe = ok(p.pe) ? p.pe : peDef, req = (ok(p.req) ? p.req : 15) / 100;
+    var gBad = (ok(p.bad) ? p.bad : badDef) / 100, gBase = (ok(p.base) ? p.base : baseDef) / 100, gGood = (ok(p.good) ? p.good : goodDef) / 100;
+    var req = (ok(p.req) ? p.req : 10) / 100, term = (ok(p.term) ? p.term : 2.5) / 100;
     var inputs = [
-      { id: "g", label: "Earnings growth a year, next 10 years (%)", value: g * 100, step: 0.5 },
-      { id: "pe", label: "P/E in 10 years", value: pe, step: 0.5 },
-      { id: "req", label: "Return you require a year (%)", value: req * 100, step: 1 }
+      { id: "bad", label: "Growth, bad case (% a year, 10 years)", value: gBad * 100, step: 0.5 },
+      { id: "base", label: "Growth, base case (%)", value: gBase * 100, step: 0.5 },
+      { id: "good", label: "Growth, good case (%)", value: gGood * 100, step: 0.5 },
+      { id: "req", label: "Return you require (% a year)", value: req * 100, step: 0.5 },
+      { id: "term", label: "Growth after year 10 (%)", value: term * 100, step: 0.5 }
     ];
-    if (!gr && !ok(p.g)) return { state: "na", stamp: "No growth record", summary: "Earnings per share were negative at the start of every period on record, so there is no past growth rate to project. Enter your own growth rate in the report to run the table.", kpis: [], checks: [], work: "", inputs: inputs, notes: garciaNotes };
-    function ret(gg, pp) { var f = eps * Math.pow(1 + gg, 10) * pp; return f > 0 ? Math.pow(f / ctx.price, 0.1) - 1 : null; }
-    var epsF = eps * Math.pow(1 + g, 10), priceF = epsF * pe, cagr = ret(g, pe);
-    var iv = priceF / Math.pow(1 + req, 10), mos = iv > 0 ? (iv - ctx.price) / iv : null;
-    var span = gr ? gr.span : 10;
+    if (owner <= 0) return { state: "na", stamp: "Pass: I don't know", summary: "The business left its owners no cash over the last twelve months: cash from operations of " + big(cfo) + " less capital spending of " + big(capex) + " and share-based pay of " + big(sbc) + " comes to " + big(owner) + ". With nothing to project, the method says to pass.", kpis: [{ label: "Owner's cash", value: big(owner), tone: "bad" }], checks: [], work: "", inputs: inputs, notes: garciaNotes };
+    function val(g, r) { var e = dcf(owner, g, r == null ? req : r, term); return e ? e.total / sh : null; }
+    var vBad = val(gBad), vBase = val(gBase), vGood = val(gGood);
+    if (vBase == null) return { state: "na", stamp: "Check assumptions", summary: "The required return must be higher than the growth rate after year 10.", kpis: [], checks: [], work: "", inputs: inputs, notes: garciaNotes };
+    var boat = vBase * 0.65, e = dcf(owner, gBase, req, term), price = ctx.price;
     var checks = [
-      check("Expected return of " + pct(req, 0) + " a year or more", "Price in 10 years against today's price", cagr, cagr >= req, pct(cagr)),
-      check("Price below intrinsic value", "Price in 10 years discounted at " + pct(req, 0) + " a year", iv, ctx.price <= iv, money(iv)),
-      record("Earnings per share growth over " + span + " years", "The rate projected forward", gr ? gr.rate : null, gr && gr.rate > 0, gr ? pct(gr.rate) + " a yr" : ""),
-      record("Average P/E over " + pes.length + " past years", "Today's P/E is " + num(peNow), peAvg, peNow <= peAvg, num(peAvg) + "x")
+      check("Price at or below the base-case value", "What the business is worth if the base case happens", vBase, price <= vBase, money(vBase)),
+      check("Price at or below the load-the-boat price", "65% of the base-case value", boat, price <= boat, money(boat)),
+      check("Price at or below the bad-case value", "Worth it even if growth disappoints", vBad, price <= vBad, money(vBad)),
+      record("Earnings per share growth over " + (gr ? gr.span : 5) + " years", "The base case assumes 70% of this, capped at 10%", gr ? gr.rate : null, gr && gr.rate > 0, gr ? pct(gr.rate) + " a yr" : "")
     ];
-    var good = cagr != null && cagr >= req;
-    var summary = "Earnings of " + money(eps) + " a share growing " + pct(g) + " a year reach " + money(epsF) + " in ten years. At a P/E of " + num(pe) + " that is a share price of " + money(priceF) + ", a return of " + pct(cagr) + " a year from today's " + money(ctx.price) + ". " +
-      (good ? "That beats the " + pct(req, 0) + " a year the method asks for; discounted at that rate the share is worth " + money(iv) + " today." : "The method asks for " + pct(req, 0) + " a year; to earn that, the share would have to cost " + money(iv) + " or less today.");
-    if (peAvg == null && !ok(p.pe)) summary += " No ten-year price history is on file for this share, so today's P/E stands in for the average. Set the P/E yourself in the report.";
-    /* Garcia says the table works badly for companies far from steady; give no verdict there instead of a misleading green */
-    var extreme = pe > 40 || g > 0.25;
-    if (extreme) summary += " This rests on " + (g > 0.25 ? "growth above 25% a year" : "a P/E above 40") + " lasting ten years, which rarely happens. Garcia himself says the table works badly for such companies, so no verdict is given. Lower the assumption in the report to see a cautious case.";
-    var gs = [g - 0.03, g, g + 0.03], ps = [pe * 0.75, pe, pe * 1.25];
+    var state, stamp, tail;
+    if (price <= boat) { state = "good"; stamp = "Load the boat"; tail = "Today's " + money(price) + " is below even the load-the-boat price of " + money(boat) + "."; }
+    else if (price <= vBase) { state = "good"; stamp = "Below value"; tail = "Today's " + money(price) + " is under that, though above the load-the-boat price of " + money(boat) + "."; }
+    else if (price <= vGood) { state = "bad"; stamp = "Priced for the good case"; tail = "Today's " + money(price) + " is above that. It only pays off if the good case happens (" + money(vGood) + " at " + pct(gGood) + " growth)."; }
+    else { state = "bad"; stamp = "Costs more than it is worth"; tail = "Today's " + money(price) + " is above even the good case of " + money(vGood) + " at " + pct(gGood) + " growth."; }
+    var summary = "The business left its owners " + big(owner) + " over the last twelve months. Growing " + pct(gBase) + " a year for ten years and asking " + pct(req, 0) + " a year in return, it is worth " + big(e.total) + ", or " + money(vBase) + " a share. " + tail +
+      (sbc == null ? " Share-based pay is not in the data for this company, so the owner's cash is overstated." : "") + (capex == null ? " Capital spending is not in the data, so the owner's cash is overstated." : "");
     return {
-      state: extreme ? "na" : good ? "good" : "bad", stamp: extreme ? "Outside the method's range" : good ? "Beats the target return" : "Return below target", summary: summary, inputs: inputs, checks: checks,
-      bars: [["Price today", ctx.price, ""], ["Intrinsic value", iv, "iv"]],
-      kpis: [{ label: "Expected return a year", value: pct(cagr), tone: good ? "good" : "bad" }, { label: "Intrinsic value", value: money(iv) }, { label: "Margin of safety", value: mos == null ? "n/a" : pct(mos, 0), tone: mos >= 0 ? "good" : "bad" }],
-      work: [pad("Earnings per share today", money(eps)), pad("x (1 + " + pct(g) + ") ^ 10", money(epsF)), pad("x P/E of " + num(pe), money(priceF) + "  (price in 10 years)"), "", pad("Price today", money(ctx.price)), pad("Return a year", pct(cagr)), "", pad("Price in 10 years", money(priceF)), pad("/ (1 + " + pct(req, 0) + ") ^ 10", money(iv) + "  (intrinsic value)"), pad("Margin of safety", mos == null ? "n/a" : pct(mos, 0))].join("\n"),
+      state: state, stamp: stamp, summary: summary, inputs: inputs, checks: checks,
+      bars: [["Price today", price, ""], ["Bad case", vBad, "buy"], ["Base case", vBase, "iv"], ["Good case", vGood, "iv"]],
+      kpis: [{ label: "Owner's cash", value: big(owner) }, { label: "Worth, base case", value: money(vBase), tone: price <= vBase ? "good" : "bad" }, { label: "Load the boat at", value: money(boat) }],
+      work: [pad("Cash from operations", big(cfo)), pad("- Capital spending", big(capex)), pad("- Share-based pay", big(sbc)), pad("= Owner's cash", big(owner)), "",
+        pad("Years 1-10 at " + pct(gBase) + ", to today", big(e.stage)), pad("+ After year 10 at " + pct(term), big(e.terminal)), pad("= Worth today", big(e.total)), pad("/ Shares", (sh / 1e6).toLocaleString("en-US", { maximumFractionDigits: 0 }) + "M"), pad("= Worth per share", money(vBase)), pad("x 65% = load the boat", money(boat))].join("\n"),
       table: {
-        caption: "Return a year under other assumptions",
-        head: ["P/E in 10 yrs \\ Growth"].concat(gs.map(function (x) { return pct(x); })),
-        rows: ps.map(function (pp) { return [num(pp)].concat(gs.map(function (gg) { var r = ret(gg, pp); return { text: pct(r), tone: r != null && r >= req ? "good" : "" }; })); }),
-        note: "Green cells reach the required return. Past growth and past P/E are the method's two big guesses, so see how far the answer moves when they change."
+        caption: "The more you ask of it, the less you can pay",
+        head: ["Return required", "Bad case", "Base case", "Good case"],
+        rows: [0.06, 0.08, 0.10, 0.12, 0.15].filter(function (r) { return r > term; }).map(function (r) {
+          return [pct(r, 0) + " a year"].concat([gBad, gBase, gGood].map(function (g) { var v = val(g, r); return { text: money(v), tone: v != null && v >= price ? "good" : "" }; }));
+        }),
+        note: "Value per share for each scenario at different required returns. Green cells sit above today's price."
       },
       notes: garciaNotes
     };
   }
   var garciaNotes = [
-    ["Where it comes from", "Bernardo de Garcia, a Spanish financial adviser, explains this table in a public tutorial on his YouTube channel (Bernardo de Garcia - Análisis de Mercados Globales). Take today's earnings, grow them for ten years at the average rate of the last ten, multiply by the average P/E of the last ten years to get a market value ten years out, and work out the yearly return from today's price. He looks for 15% a year. Discounting the future value at that 15% gives an intrinsic value to compare with today's price."],
-    ["How it is applied here", "Per share: earnings per share over the last twelve months, the yearly growth of earnings per share over up to ten years (he prefers per-share figures because they capture buybacks), and the average of the P/E at each of the last ten period ends, skipping loss years and P/Es above 100. He works from forward P/Es; this page uses trailing ones, the only ones the free data allows. Ten-year price history is stored for the 1,000 largest listed companies; for others today's P/E stands in until you set your own."],
-    ["Limits", "This method leans entirely on the past ten years repeating. Garcia says so himself: it suits steady companies and works badly for ones like Tesla or Amazon whose P/E has swung widely, and he lowers the P/E by hand when the average looks inflated. He also offers a separate video on intrinsic value behind an email sign-up; this page is built from the public tutorial only and may differ from that video. Dividends are not counted."]
+    ["Where it comes from", "Bernardo de Garcia, a Spanish financial adviser, shows this calculation in the free video linked from his YouTube channel (Bernardo de Garcia - Análisis de Mercados Globales). An asset is worth all the money it will generate, brought to today. You need three things: how much money arrives, when it arrives, and what return you ask for. For a business, the money is what it leaves its owner: cash from operations, less capital spending, less share-based pay."],
+    ["His Apple example", "For the year to September 2026 he takes $145,097M of operating cash, less $9,041M of capital spending and $13,789M of share-based pay: $122,267M for the owners. Growing 7% a year for ten years, then 2.5%, and asking 10%, Apple is worth $2.3 trillion against a price of $5 trillion. This page reproduces that figure with the same inputs. In his bakery example a business worth 170,000 is one to load the boat on at 110,000, about 65% of its value; that ratio sets the load-the-boat price here."],
+    ["What is assumed here", "His full method is a paid course and spreadsheet that this page has not seen. It lists three scenarios over ten years (bad, normal, good), one required return used every time, and a step for saying \"I don't know\" and passing. How he chooses each scenario's growth rate is not public, so the defaults here are this page's own: the base case is 70% of the last five years' earnings-per-share growth, capped at 10% (which gives his 7% for Apple); the bad case is half of that; the good case is the past rate, capped at 15%. Change them in the assumptions box. The verdict is green when the price is at or below the base-case value."]
   ];
 
   SA.methods = [
@@ -618,7 +610,7 @@
     { id: "lynch", name: "Lynch", title: "Lynch PEG ratio", blurb: "Price against earnings growth", run: lynch },
     { id: "greenblatt", name: "Greenblatt", title: "Greenblatt magic formula", blurb: "Cheap and good, ranked", run: greenblatt },
     { id: "piotroski", name: "Piotroski", title: "Piotroski F-score", blurb: "Nine signals of financial strength", run: piotroski },
-    { id: "garcia", name: "Garcia", title: "Garcia 10-year return", blurb: "Projected return against a 15% target", run: garcia }
+    { id: "garcia", name: "Garcia", title: "Garcia owner's cash", blurb: "Three scenarios, brought to today", run: garcia }
   ];
   SA.methods.forEach(function (m) {
     var inner = m.run;

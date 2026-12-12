@@ -73,13 +73,14 @@ FIELDS = {
                             "ShortTermBorrowings"]),
     "cash": ("inst", "USD", ["CashAndCashEquivalentsAtCarryingValue",
                              "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]),
+    "sbc": ("dur", "USD", ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"]),
     "gw": ("inst", "USD", ["Goodwill"]),
     "intang": ("inst", "USD", ["IntangibleAssetsNetExcludingGoodwill", "FiniteLivedIntangibleAssetsNet"]),
     "ppe": ("inst", "USD", ["PropertyPlantAndEquipmentNet",
                             "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"]),
 }
 OUT_FIELDS = ["rev", "ni", "ebit", "gp", "da", "capex", "cfo", "eps", "dps", "sh",
-              "assets", "ca", "cl", "eq", "ltd", "std", "cash", "ppe", "gw", "intang"]
+              "assets", "ca", "cl", "eq", "ltd", "std", "cash", "ppe", "gw", "intang", "sbc"]
 
 
 def log(*a):
@@ -210,7 +211,7 @@ def build_company(facts):
         if c["gp"][i] is None and c["rev"][i] is not None and c["cor"][i] is not None:
             c["gp"][i] = c["rev"][i] - c["cor"][i]
     # capital spending and dividends paid are outflows; store as positive numbers
-    for k in ("capex", "div", "da"):
+    for k in ("capex", "div", "da", "sbc"):
         c[k] = [abs(v) if v is not None else None for v in c[k]]
     # shares: fall back to net income / EPS
     for i in range(n):
