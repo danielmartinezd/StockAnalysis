@@ -4,6 +4,38 @@ Enter a US-listed stock, pick one valuation method or all of them, and get a pla
 
 Live site: https://danielmartinezd.github.io/StockAnalysis/
 
+## Run it on your computer
+
+The site is plain HTML, CSS and JavaScript with no build step, so all you need is a way to serve the folder over HTTP. Opening `index.html` by double-clicking it does not work, because the pages load their data with web requests.
+
+**1. Get the code** (once):
+
+```bash
+git clone https://github.com/danielmartinezd/StockAnalysis.git
+cd StockAnalysis
+```
+
+**2. Start it.** Either of these works. You need Python 3.9 or later and nothing else to install.
+
+```bash
+# Simple: serves the files, your browser fetches the data itself (same as the live site)
+python3 -m http.server 8000
+
+# Live mode: also fetches filings straight from the SEC (see "Live mode" below)
+export SEC_USER_AGENT="Your Name you@example.com"      # Windows PowerShell: $env:SEC_USER_AGENT = "Your Name you@example.com"
+python3 scripts/serve.py
+```
+
+**3. Open** http://localhost:8000, pick a company from the dropdown or type a ticker, choose the methods and click Analyse. Stop the server with Ctrl+C.
+
+Things to know when running locally:
+
+- **Keys are per address.** Keys you pasted into "Data sources and keys" on the live site are saved in that site's browser storage, so on `localhost:8000` you paste them again (they stay in your browser only).
+- **After you pull new code**, do a hard refresh (Ctrl+Shift+R, or Cmd+Shift+R on a Mac) so the browser does not keep old scripts.
+- **If every company says the data service cannot be reached**, the free service may be blocking your network. Add a Financial Modeling Prep key in the panel, or use live mode.
+- **Port in use?** Pick another, such as `python3 -m http.server 8080`, and open that address instead. Live mode takes the port from the first argument too: `python3 scripts/serve.py 8080`.
+- **Edit and reload.** Changes to files under `js/`, `css/` or the HTML pages show after a hard refresh. Company descriptions live in `data/about.json`.
+
 ## Methods
 
 | Method | What it asks | Green when |
@@ -80,7 +112,7 @@ python3 scripts/serve.py
 
 Then open http://localhost:8000. Here every click on Analyse fetches that company's filings straight from the SEC and the latest Nasdaq quote at that moment, without any third-party API. Figures in this mode are full fiscal years. Greenblatt ranks still come from `data/magic.json`, because a rank needs every company at once.
 
-`python3 -m http.server 8000` also serves the site, but from the stored files only. Opening `index.html` straight from disk does not work, because the page loads its data over HTTP.
+`python3 -m http.server 8000` serves the same site without the SEC step: the browser fetches company figures from the same online sources as the live site (Quotelinks, then Financial Modeling Prep, then any stored copy). Opening `index.html` straight from disk does not work, because the page loads its data over HTTP.
 
 ## Limits
 
