@@ -41,6 +41,14 @@ def stooq():
     return bd.http_get(f"https://stooq.com/q/l/?s={s}&f=sd2t2c&h&e=csv", {"User-Agent": "Mozilla/5.0"}, timeout=30, tries=2).decode()[:300].replace("\r\n", " | ")
 
 
+def watchlist():
+    q = "&".join(f"symbol={x.lower()}%7cstocks" for x in SYMS + ["BRK/B".lower().replace("/", "%2F")])
+    d = json.loads(bd.curl_get("https://api.nasdaq.com/api/quote/watchlist?" + q, HDR, tries=2))
+    rows = (d.get("data") or [])
+    return json.dumps(rows)[:900]
+
+
+show("nasdaq watchlist (batch)", watchlist)
 show("nasdaq screener (download)", lambda: screener("&download=true"))
 show("nasdaq screener (live table)", lambda: screener(""))
 for s in SYMS:
