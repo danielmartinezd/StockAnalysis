@@ -18,20 +18,22 @@ The formulas live in `js/core.js`, one function per method. To add a method, wri
 
 ## Where the data comes from
 
-| Data | Source | Refreshed by |
+| Data | Source | When |
 | --- | --- | --- |
-| Share prices, market value, sector | Nasdaq stock screener | GitHub Action, every weekday |
-| 10-year Treasury yield | US Treasury daily yield curve | GitHub Action, every weekday |
-| Greenblatt ranks | Worked out from the two above and the filings | GitHub Action, every weekday |
-| Annual figures (income, balance sheet, cash flow) | SEC EDGAR XBRL company facts | **You, from your own computer** |
+| Company figures (income, balance sheet, cash flow) | [Quotelinks SEC Fundamentals API](https://www.quotelinks.com/api/sec-fundamentals/), rebuilt nightly from SEC EDGAR | Fetched in your browser each time you click Analyse |
+| Share prices and market value | Nasdaq stock screener | GitHub Action, every weekday evening |
+| 10-year Treasury yield | US Treasury daily yield curve | GitHub Action, every weekday evening |
+| Greenblatt ranks | Built from prices and SEC filings stored in `data/f` | Only after a local data build (see below) |
 
-A web page cannot fetch these sources directly (the browser blocks it), so a script builds small JSON files under `data/` and the page reads those.
+Clicking Analyse on the live site needs no setup: the figures come straight from the API (free, no key) and cover the last twelve months reported, up to the company's latest quarterly filing. The Quotelinks API is free for personal, non-commercial use and does not allow redistribution, so its data is never stored in this repo.
 
-The SEC refuses requests from GitHub's servers, so the workflow tries the filings step, skips it when it fails, and keeps the figures already in `data/f`. Annual figures only change when a company files a new annual report, so refreshing them every few weeks is enough.
+### What counts toward a verdict
 
-## Refresh the filings on your computer
+Verdicts rest on current figures only: the latest twelve months and the balance sheet of the latest quarter. If a company's latest figures end before last year, no method gives a verdict. Tests that look back many years (Graham's ten years without a loss, five-year growth and the like) appear in each report under "Track record" as background and are not counted. Growth rates still feed the formulas that need one: Lynch's PEG and the default growth assumption in the Buffett valuation, which you can change.
 
-Needs Python 3.9 or later, `curl` and `git`. The SEC asks every caller to identify themselves with a name and email.
+## Optional: build data yourself from the SEC
+
+The site falls back to files under `data/f` when the API cannot be reached, and the Greenblatt rank needs them (a rank compares every company at once). These come directly from SEC EDGAR, which refuses requests from GitHub's servers, so this step runs on your own computer. Needs Python 3.9 or later, `curl` and `git`. The SEC asks every caller to identify themselves with a name and email.
 
 ```bash
 git clone https://github.com/danielmartinezd/StockAnalysis.git
@@ -53,7 +55,7 @@ git commit -m "Refresh filings"
 git push
 ```
 
-Other options: `--stage market` rebuilds only prices and ranks, `--stage fundamentals` only the filings, `--facts-zip PATH` reuses a `companyfacts.zip` you already downloaded.
+Other options: `--stage market` rebuilds only prices and ranks, `--stage fundamentals` only the filings, `--facts-zip PATH` reuses a `companyfacts.zip` you already downloaded. Files built this way hold full fiscal years, not the last twelve months.
 
 ## Live mode on your computer
 
@@ -62,14 +64,14 @@ export SEC_USER_AGENT="Your Name you@example.com"
 python3 scripts/serve.py
 ```
 
-Then open http://localhost:8000. In live mode every click on Analyse fetches that company's filings from the SEC and the latest Nasdaq quote at that moment, so nothing is stale and no data needs to be built first. Greenblatt ranks still come from `data/magic.json`, because a rank needs every company at once.
+Then open http://localhost:8000. Here every click on Analyse fetches that company's filings straight from the SEC and the latest Nasdaq quote at that moment, without any third-party API. Figures in this mode are full fiscal years. Greenblatt ranks still come from `data/magic.json`, because a rank needs every company at once.
 
 `python3 -m http.server 8000` also serves the site, but from the stored files only. Opening `index.html` straight from disk does not work, because the page loads its data over HTTP.
 
 ## Limits
 
-- US filers reporting under US GAAP only. Foreign companies filing under IFRS are not covered.
-- Figures are from the latest full fiscal year, not the last twelve months.
-- Older per-share figures are restated for stock splits detected from jumps in the share count. Check the report's history table if a result looks odd.
+- US filers reporting in US dollars under US GAAP. Foreign companies filing under IFRS are not covered.
+- The price is the last one stored by the weekday build, not an intraday quote. Type a price in the box to override it.
+- Without a local data build, the Greenblatt verdict uses fixed marks (10% earnings yield, 25% return on capital) instead of a rank.
 - Banks, insurers and other financial companies do not fit most of these measures; the page says so when it sees one.
 - This is a calculator, not investment advice.

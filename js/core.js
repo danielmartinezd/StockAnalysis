@@ -47,7 +47,7 @@
 
   function Company(doc) {
     this.t = doc.t; this.name = doc.n; this.cik = doc.cik; this.sector = doc.sec || ""; this.industry = doc.ind || "";
-    this.fy = doc.fy || []; this.n = this.fy.length; this.c = {};
+    this.filed = doc.filed || ""; this.ttm = !!doc.ttm; this.fy = doc.fy || []; this.n = this.fy.length; this.c = {};
     for (var i = 0; i < COLS.length; i++) this.c[COLS[i]] = (doc[COLS[i]] || []).slice();
   }
   /* value of a field `back` years before the latest year, or null */
@@ -59,6 +59,11 @@
   Company.prototype.year = function (back) {
     var e = this.fy[this.n - 1 - (back || 0)];
     return e ? e.slice(0, 4) : "?";
+  };
+  /* label of a period: "FY 2025", or "12 months to 2026-10" for trailing figures */
+  Company.prototype.period = function (back) {
+    var e = this.fy[this.n - 1 - (back || 0)];
+    return !e ? "?" : this.ttm ? "12 months to " + e.slice(0, 7) : "FY " + e.slice(0, 4);
   };
   /* last `count` values of a field, oldest first, nulls kept */
   Company.prototype.tail = function (k, count) {
@@ -87,6 +92,12 @@
         if (r.ok) { live = await r.json(); doc = live.doc; prices = { asOf: live.fetched, t10: live.t10, t10Date: live.t10Date, p: {} }; if (live.price) prices.p[t] = live.price; }
         else if (r.status === 502) throw { code: "source_unreachable" };
       } catch (e) { if (e && e.code) throw e; /* plain file server: fall back to the stored files */ }
+    }
+    /* Hosted site: fetch the company's filings from the Quotelinks SEC Fundamentals API on every click. */
+    if (!doc) {
+      try { doc = await quotelinks(t); live = { source: "quotelinks" }; }
+      catch (e) { if (e && e.code === "not_found") { var stored = null; try { stored = await getJSON("data/f/" + t + ".json"); } catch (e2) { throw e; } doc = stored; } }
+      if (doc) { try { prices = await getJSON("data/prices.json"); } catch (e) { /* prices are optional */ } }
     }
     if (!doc) {
       try { doc = await getJSON("data/f/" + t + ".json"); }
@@ -118,13 +129,14 @@
     }
     var price = ok(priceOverride) && priceOverride > 0 ? priceOverride : listedPrice;
     sh = co.v("sh");
+    var lastEnd = co.fy[co.n - 1] || "", stale = !(parseInt(lastEnd.slice(0, 4), 10) >= new Date().getFullYear() - 1);
     var fin = /financ/i.test(co.sector);
     if (fin) notes.push("This is a financial company. Banks and insurers do not fit measures built on working capital, debt and capital spending, so read these results with caution.");
     return {
       co: co, t: t, price: price, listedPrice: listedPrice, priceIsOverride: price !== listedPrice,
       mcap: price && sh ? price * sh : null,
       t10: prices && ok(prices.t10) ? prices.t10 / 100 : null, t10Date: prices ? prices.t10Date : null,
-      asOf: prices ? prices.asOf : null, live: !!live, fin: fin, notes: notes,
+      stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
       magic: magic && magic.r && magic.r[t] ? { ey: magic.r[t][0], roc: magic.r[t][1], rank: magic.r[t][2], n: magic.n, asOf: magic.asOf } : null,
       magicLoaded: !!magic
     };
@@ -134,8 +146,81 @@
     return typeof location !== "undefined" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   };
 
+  /* ---------- live filings: Quotelinks SEC Fundamentals API (free, no key, built nightly from SEC EDGAR) ---------- */
+  var QL = "https://api.quotelinks.com/v1/";
+  async function qlGet(path) {
+    var key = "ql:" + path, now = Date.now();
+    try {
+      var hit = JSON.parse(sessionStorage.getItem(key) || "null");
+      if (hit && now - hit.at < 3600e3) return hit.body;   /* the API asks callers to cache for an hour */
+    } catch (e) { /* no storage */ }
+    var r = await fetch(QL + path);
+    if (r.status === 404) throw { code: "not_found" };
+    if (!r.ok) throw { code: r.status === 429 ? "busy" : "source_unreachable" };
+    var body = await r.json();
+    try { sessionStorage.setItem(key, JSON.stringify({ at: now, body: body })); } catch (e) { /* too big or no storage */ }
+    return body;
+  }
+  function n0(v) { return ok(v) ? v : null; }
+  async function quotelinks(t) {
+    var res = await Promise.all([
+      qlGet("financials/" + encodeURIComponent(t) + "?period=ttm").catch(function (e) { if (e && e.code === "not_found") throw e; return null; }),
+      qlGet("company/" + encodeURIComponent(t)).catch(function () { return null; })]);
+    var fin = res[0], prof = res[1], ttm = true, ps = [];
+    if (fin && fin.periods && fin.periods.length) {
+      /* newest trailing-twelve-month period, then the same quarter of each earlier year */
+      var all = fin.periods.filter(function (p) { return p.end; }).sort(function (a, b) { return a.end < b.end ? 1 : -1; });
+      var p0 = all[0];
+      ps = [p0];
+      for (var k = 1; k <= 10; k++) {
+        var prev = all.filter(function (p) { return p.fiscal_period === p0.fiscal_period && p.fiscal_year === p0.fiscal_year - k; })[0];
+        if (!prev) break;
+        ps.unshift(prev);
+      }
+    }
+    if (ps.length < 2) {
+      /* no quarterly filings (some foreign filers): fall back to full fiscal years */
+      fin = await qlGet("financials/" + encodeURIComponent(t)); ttm = false;
+      ps = (fin.periods || []).filter(function (p) { return p.fiscal_period === "FY" && p.end; })
+        .sort(function (a, b) { return a.end < b.end ? -1 : 1; }).slice(-11);
+    }
+    if (fin.currency && fin.currency !== "USD") throw { code: "not_found" };
+    if (ps.length < 2) throw { code: "not_found" };
+    var ind = prof && prof.industry ? prof.industry : {}, sic = +ind.sic || 0;
+    var doc = {
+      t: t, n: fin.name || t, cik: fin.cik, ind: String(ind.title || "").slice(0, 80),
+      sec: sic >= 4900 && sic <= 4999 ? "Utilities" : String(ind.division_title || "").slice(0, 80),
+      fy: ps.map(function (p) { return String(p.end).slice(0, 10); }),
+      filed: String(ps[ps.length - 1].filed || "").slice(0, 10), ttm: ttm
+    };
+    function col(f) { return ps.map(f); }
+    doc.rev = col(function (p) { return n0(p.revenue); });
+    doc.ni = col(function (p) { return n0(p.net_income); });
+    doc.ebit = col(function (p) { return ok(p.operating_income) ? p.operating_income : ok(p.pretax_income) ? p.pretax_income + (p.interest_expense || 0) : null; });
+    doc.gp = col(function (p) { return ok(p.gross_profit) ? p.gross_profit : ok(p.revenue) && ok(p.cost_of_revenue) ? p.revenue - p.cost_of_revenue : null; });
+    doc.da = col(function (p) { return ok(p.dna) ? Math.abs(p.dna) : null; });
+    doc.capex = col(function (p) { return ok(p.capex) ? Math.abs(p.capex) : null; });
+    doc.cfo = col(function (p) { return n0(p.cfo); });
+    doc.eps = col(function (p) { return ok(p.eps_diluted) ? p.eps_diluted : n0(p.eps_basic); });
+    doc.sh = col(function (p) { return n0(p.shares_diluted) || n0(p.shares_basic) || n0(p.shares_outstanding); });
+    doc.dps = col(function (p, i) { return ok(p.dps) ? p.dps : ok(p.dividends_paid) && doc.sh[i] ? Math.abs(p.dividends_paid) / doc.sh[i] : null; });
+    doc.assets = col(function (p) { return n0(p.total_assets); });
+    doc.ca = col(function (p) { return n0(p.current_assets); });
+    doc.cl = col(function (p) { return n0(p.current_liabilities); });
+    doc.eq = col(function (p) { return n0(p.equity); });
+    doc.ltd = col(function (p) { return n0(p.long_term_debt); });
+    doc.std = col(function () { return null; });
+    doc.cash = col(function (p) { return n0(p.cash); });
+    doc.ppe = col(function (p) { return n0(p.ppe_net); });
+    return doc;
+  }
+
   SA.search = async function (q) {
-    var list = await getJSON("data/tickers.json");
+    var list;
+    try {
+      var tk = await qlGet("tickers");
+      list = (tk.tickers || []).filter(function (x) { return x.primary !== false; }).map(function (x) { return [SA.normTicker(x.symbol), String(x.name || "")]; });
+    } catch (e) { list = await getJSON("data/tickers.json"); }
     var s = String(q || "").trim().toLowerCase(), out = [];
     if (!s) return out;
     for (var i = 0; i < list.length && out.length < 8; i++) {
@@ -148,9 +233,13 @@
   function check(label, hint, value, pass, shown) {
     return { label: label, hint: hint, pass: ok(value) ? !!pass : null, shown: ok(value) ? shown : "n/a" };
   }
+  /* a track-record test: shown as background, never counted in the verdict */
+  function record(label, hint, value, pass, shown) {
+    var c = check(label, hint, value, pass, shown); c.info = true; return c;
+  }
   function tally(checks) {
     var p = 0, c = 0;
-    checks.forEach(function (x) { if (x.pass != null) { c++; if (x.pass) p++; } });
+    checks.forEach(function (x) { if (!x.info && x.pass != null) { c++; if (x.pass) p++; } });
     return { passed: p, counted: c };
   }
   /* yearly growth rate of EPS over up to `span` years (at least 3), needs positive start and end */
@@ -211,10 +300,11 @@
       check("Net margin of 10% or more", "A sign of pricing power", margin, margin >= 0.10, pct(margin)),
       check("Debt repayable in 4 years of profit", "Long-term debt divided by net income", payoff, payoff <= 4, num(payoff) + " yrs"),
       check("Capital spending under half of profit", "Light reinvestment needs", capI, capI <= 0.5, pct(capI, 0)),
-      check("Earnings per share grew over " + (gr ? gr.span : 5) + " years", "Yearly rate of growth", gr ? gr.rate : null, gr && gr.rate > 0, gr ? pct(gr.rate) + " a yr" : ""),
-      check("Owner earnings yield beats Treasuries", "Owner earnings over market value, against the 10-year yield of " + pct(t10), oey, oey >= t10, pct(oey))
+      check("Owner earnings yield beats Treasuries", "Owner earnings over market value, against the 10-year yield of " + pct(t10), oey, oey >= t10, pct(oey)),
+      record("Earnings per share grew over " + (gr ? gr.span : 5) + " years", "Yearly rate of growth; sets the default growth assumption", gr ? gr.rate : null, gr && gr.rate > 0, gr ? pct(gr.rate) + " a yr" : "")
     ];
     var q = tally(checks), quality = q.counted >= 4 && q.passed >= Math.ceil(q.counted * 0.8);
+    /* 4 of the 5 current-year tests must pass */
     var state, stamp, summary;
     if (oe <= 0) { state = "bad"; stamp = "Nothing to value"; summary = "Owner earnings are negative: the business spends more cash than it earns. Buffett's method has no value to put on it."; }
     else if (iv == null) { state = "na"; stamp = "Check assumptions"; summary = "The discount rate must be higher than the growth rate after year 10."; }
@@ -274,16 +364,16 @@
       check("Adequate size: sales of $2 billion or more", "Graham asked for $100 million in 1973 dollars", rev, rev >= 2e9, big(rev)),
       check("Strong finances: current ratio of 2 or more", "Current assets divided by current liabilities", cr, cr >= 2, num(cr, 2)),
       check("Long-term debt no larger than working capital", "Working capital of " + big(nca), nca, ltd <= nca, big(ltd)),
-      check("No loss in the last " + span + " years", "Graham asked for 10 years of positive earnings", epsKnown.length >= 5 ? lossYears : null, lossYears === 0, lossYears + " loss yrs"),
-      check("Dividend paid in every one of " + span + " years", "Graham asked for 20 years; filings here go back about 10", divKnown.length >= 5 ? paidYears : null, paidYears >= span, paidYears + " of " + span),
-      check("Earnings per share up a third in 10 years", "Three-year average at the end against the start", growth, growth >= 1 / 3, pct(growth, 0)),
-      check("Price no more than 15 times 3-year earnings", "Average earnings per share of " + money(e3), pe3, pe3 <= 15, num(pe3) + "x"),
-      check("P/E times price-to-book of 22.5 or less", "P/E " + num(pe) + " times P/B " + num(pb, 2), product, product <= 22.5, num(product))
+      check("Price no more than 15 times earnings", "Earnings per share of " + money(eps), pe, pe <= 15, num(pe) + "x"),
+      check("P/E times price-to-book of 22.5 or less", "P/E " + num(pe) + " times P/B " + num(pb, 2), product, product <= 22.5, num(product)),
+      record("No loss in the last " + span + " years", "Graham asked for 10 years of positive earnings", epsKnown.length >= 5 ? lossYears : null, lossYears === 0, lossYears + " loss yrs"),
+      record("Dividend paid in every one of " + span + " years", "Graham asked for 20 years; filings here go back about 10", divKnown.length >= 5 ? paidYears : null, paidYears >= span, paidYears + " of " + span),
+      record("Earnings per share up a third in 10 years", "Three-year average at the end against the start", growth, growth >= 1 / 3, pct(growth, 0))
     ];
-    var q = tally(checks), priceOk = checks[7].pass === true, others = q.counted - q.passed - (checks[7].pass === false ? 1 : 0);
+    var q = tally(checks), priceOk = checks[4].pass === true, others = q.counted - q.passed - (checks[4].pass === false ? 1 : 0);
     var state, stamp, summary;
     if (eps <= 0) { state = "bad"; stamp = "Does not pass"; summary = "The company lost money in its latest year, so it fails Graham's earnings tests and has no Graham number."; }
-    else if (priceOk && others <= 1) { state = "good"; stamp = "Defensive buy"; summary = "It passes " + q.passed + " of " + q.counted + " of Graham's defensive tests, and at " + money(ctx.price) + " it trades below its Graham number of " + money(gnum) + "."; }
+    else if (priceOk && others <= 1) { state = "good"; stamp = "Defensive buy"; summary = "It passes " + q.passed + " of " + q.counted + " of Graham's current tests, and at " + money(ctx.price) + " it trades below its Graham number of " + money(gnum) + "."; }
     else if (priceOk) { state = "bad"; stamp = "Cheap, not defensive"; summary = "The price of " + money(ctx.price) + " is under the Graham number of " + money(gnum) + ", but it passes only " + q.passed + " of " + q.counted + " tests. Graham wanted size, strong finances and a long record as well as a low price."; }
     else { state = "bad"; stamp = "Too expensive"; summary = "It passes " + q.passed + " of " + q.counted + " tests. " + (gnum ? "At " + money(ctx.price) + " it trades above its Graham number of " + money(gnum) + ", the most a defensive investor should pay." : "Book value is negative, so no Graham number can be worked out and the price test fails."); }
     return {
@@ -294,7 +384,7 @@
       notes: [
         ["The defensive investor", "In chapter 14 of The Intelligent Investor, Benjamin Graham set seven tests for investors who want safety with little effort: adequate size, strong financial condition, earnings stability, a dividend record, earnings growth, a moderate price-to-earnings ratio and a moderate price-to-book ratio."],
         ["Graham number", "Graham allowed a P/E of up to 15 and a price-to-book of up to 1.5, or any mix whose product stays under 22.5. The square root of 22.5 times earnings per share times book value per share is the highest price that meets it."],
-        ["Adjustments", "The size test is scaled from his $100 million to about $2 billion for inflation. He asked for 20 years of dividends; these filings cover about ten, so the test uses the years on record. Most modern companies fail the price-to-book test because buybacks and intangible assets shrink book value."]
+        ["Adjustments", "The size test is scaled from his $100 million to about $2 billion for inflation. The verdict here rests on today's figures: size, financial strength and the two price tests. His three long-record tests (ten years without a loss, an unbroken dividend, earnings growth over a decade) are shown as track record and not counted. Most modern companies fail the price-to-book test because buybacks and intangible assets shrink book value."]
       ]
     };
   }
@@ -313,8 +403,8 @@
     var checks = [
       check("PEG of 1 or less", "P/E divided by the yearly growth rate of earnings", peg, peg <= 1, num(peg, 2)),
       check("Growth plus dividend yield is 1.5 times the P/E", "Lynch: under 1 is poor, 1.5 is fine, 2 or more is what you want", lyn, lyn >= 1.5, num(lyn, 2)),
-      check("Earnings growing 10% to 30% a year", "Fast enough to matter, slow enough to last", gPct, gPct >= 10 && gPct <= 30, gr ? pct(gr.rate) : ""),
-      check("Long-term debt under a third of equity", "His normal balance sheet: 75% equity, 25% debt", de, de <= 1 / 3, pct(de, 0))
+      check("Long-term debt under a third of equity", "His normal balance sheet: 75% equity, 25% debt", de, de <= 1 / 3, pct(de, 0)),
+      record("Earnings grew 10% to 30% a year over " + (gr ? gr.span : 5) + " years", "Fast enough to matter, slow enough to last", gPct, gPct >= 10 && gPct <= 30, gr ? pct(gr.rate) : "")
     ];
     var state, stamp, summary, span = gr ? gr.span : 5;
     if (eps <= 0) { state = "bad"; stamp = "No earnings"; summary = "The company lost money in its latest year, so it has no P/E and no PEG. Lynch's ratio only works for profitable, growing companies."; }
@@ -408,7 +498,7 @@
     var failed = checks.filter(function (x) { return x.pass === false; }).map(function (x) { return x.label.toLowerCase(); });
     var state = scaled >= 7 ? "good" : "bad";
     var stamp = scaled >= 7 ? "Financially strong" : scaled >= 4 ? "Middling strength" : "Financially weak";
-    var summary = "It scores " + score + " of " + q.counted + " on Piotroski's signals for fiscal " + y0 + ". " +
+    var summary = "It scores " + score + " of " + q.counted + " on Piotroski's signals for the " + co.period(0).replace("FY", "fiscal year") + ". " +
       (scaled >= 7 ? "Profit, cash flow, debt and efficiency are mostly moving the right way." + (failed.length ? " It misses on: " + failed.join("; ") + "." : "")
         : "It misses on: " + failed.slice(0, 4).join("; ") + (failed.length > 4 ? "; and " + (failed.length - 4) + " more" : "") + ".") +
       " The score measures the direction of the finances, not whether the share is cheap.";
@@ -432,6 +522,13 @@
     { id: "greenblatt", name: "Greenblatt", title: "Greenblatt magic formula", blurb: "Cheap and good, ranked", run: greenblatt },
     { id: "piotroski", name: "Piotroski", title: "Piotroski F-score", blurb: "Nine signals of financial strength", run: piotroski }
   ];
+  SA.methods.forEach(function (m) {
+    var inner = m.run;
+    m.run = function (ctx, params) {
+      if (ctx.stale) return na("Figures too old", "The latest figures on record end " + (ctx.co.fy[ctx.co.n - 1] || "at an unknown date") + ". A verdict on today's price needs figures from this year or last year, so this method is not run.");
+      return inner(ctx, params);
+    };
+  });
   SA.method = function (id) { return SA.methods.filter(function (m) { return m.id === id; })[0] || null; };
 
   root.SA = SA;

@@ -32,6 +32,11 @@
         <h2>The tests</h2>
         <ul class="tests" id="tests"></ul>
       </section>
+      <section class="sheet" id="recordBox" hidden>
+        <h2>Track record</h2>
+        <p class="note">Background from earlier years. Not counted in the verdict, which rests on the latest twelve months.</p>
+        <ul class="tests" id="record"></ul>
+      </section>
       <section class="sheet" id="tableBox" hidden>
         <h2 id="tableCap"></h2>
         <div class="scroll"><table id="table"></table></div>
@@ -49,9 +54,9 @@
         <div class="work" id="work"></div>
       </section>
       <section class="sheet">
-        <h2>Annual figures from the filings</h2>
+        <h2>History from the filings</h2>
         <div class="scroll"><table id="history"></table></div>
-        <p class="note" style="margin-top:10px">Per-share figures are restated for stock splits detected in the share count.</p>
+        <p class="note" style="margin-top:10px">For background only. Per-share figures are restated for stock splits.</p>
       </section>
       <section class="sheet about">
         <h2>Where the method comes from, and its limits</h2>
@@ -106,8 +111,11 @@
     var k = $("kpis"); k.textContent = ""; if (r.kpis && r.kpis.length) k.appendChild(UI.kpis(r.kpis));
     var notes = $("coNotes"); notes.textContent = ""; ctx.notes.forEach(function (n) { notes.appendChild(el("p", null, n)); });
 
-    var ul = $("tests"); ul.textContent = ""; $("testsBox").hidden = !(r.checks && r.checks.length);
+    var ul = $("tests"), rec = $("record"); ul.textContent = ""; rec.textContent = "";
+    var counted = (r.checks || []).filter(function (x) { return !x.info; }), info = (r.checks || []).filter(function (x) { return x.info; });
+    $("testsBox").hidden = !counted.length; $("recordBox").hidden = !info.length;
     (r.checks || []).forEach(function (x) {
+      var ul = x.info ? rec : $("tests");
       var li = el("li", x.pass == null ? "na" : x.pass ? "pass" : "fail");
       li.appendChild(el("span", "mark", x.pass == null ? "–" : x.pass ? "✓" : "✗"));
       var b = el("span", null, x.label); b.appendChild(el("small", null, x.hint)); li.appendChild(b);
@@ -147,10 +155,10 @@
 
   function history(co) {
     var tb = $("history"); tb.textContent = "";
-    var cols = [["Fiscal year", null], ["Revenue", "rev", F.big], ["Net income", "ni", F.big], ["EPS", "eps", F.money], ["Dividend", "dps", F.money], ["Equity", "eq", F.big], ["Long-term debt", "ltd", F.big], ["Operating cash", "cfo", F.big]];
+    var cols = [[co.ttm ? "12 months to" : "Fiscal year", null], ["Revenue", "rev", F.big], ["Net income", "ni", F.big], ["EPS", "eps", F.money], ["Dividend", "dps", F.money], ["Equity", "eq", F.big], ["Long-term debt", "ltd", F.big], ["Operating cash", "cfo", F.big]];
     var hr = tb.insertRow(); cols.forEach(function (c) { hr.appendChild(el("th", null, c[0])); });
     for (var b = 0; b < Math.min(co.n, 10); b++) {
-      var tr = tb.insertRow(); tr.appendChild(el("th", null, co.year(b)));
+      var tr = tb.insertRow(); tr.appendChild(el("th", null, co.ttm ? co.fy[co.n - 1 - b].slice(0, 7) : co.year(b)));
       for (var j = 1; j < cols.length; j++) tr.insertCell().textContent = cols[j][2](co.v(cols[j][1], b));
     }
   }
