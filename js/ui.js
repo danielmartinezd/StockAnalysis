@@ -45,6 +45,45 @@
     return { text: fig + " " + price, bad: ctx.source === "sec" || !ctx.price };
   };
 
+  /* ---------- freshness: is anything behind a verdict older than the last trading day? ---------- */
+  function iso(d) { return d.toISOString().slice(0, 10); }
+  /* the most recent weekday on or before yesterday: a price from that day or later counts as current */
+  function lastTradingDay() {
+    var d = new Date(); d.setUTCDate(d.getUTCDate() - 1);
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
+    return iso(d);
+  }
+  function nice(dateStr) {
+    var d = new Date(dateStr + "T12:00:00Z");
+    return isNaN(d) ? dateStr : d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  }
+  /* reasons the calculations are not up to date; empty when everything is current */
+  UI.staleReasons = function (ctx) {
+    var out = [], co = ctx.co, need = lastTradingDay();
+    if (ctx.source === "sec") out.push("Company figures come from the stored SEC copy, not a live source. It holds full fiscal years (latest: " + co.period(0) + ") and misses everything filed since it was built.");
+    else if (ctx.source === "fmp") out.push("Company figures come from the backup source and are full fiscal years (latest: " + co.period(0) + "), not the last twelve months. Recent quarters are not counted.");
+    var end = co.fy[co.n - 1];
+    if (end && ctx.source !== "sec" && ctx.source !== "fmp") {
+      var age = Math.round((Date.now() - new Date(end + "T12:00:00Z").getTime()) / 864e5);
+      if (age > 150) out.push("The latest figures on record end on " + nice(end) + ", " + age + " days ago. Newer quarterly reports are missing from the data.");
+    }
+    if (ctx.price && !ctx.priceIsOverride) {
+      var day = ctx.priceLive ? String(ctx.priceTime || "").slice(0, 10) : ctx.asOf;
+      if (ctx.priceOld) out.push("The price for this share could not be refreshed in the last build and may be several days old.");
+      else if (!day) out.push("The date of the price is unknown.");
+      else if (day < need) out.push("The price is from " + nice(day) + ". The last trading day was " + nice(need) + ".");
+    }
+    return out;
+  };
+  UI.banner = function (node, ctx) {
+    var why = ctx ? UI.staleReasons(ctx) : [];
+    node.textContent = ""; node.hidden = !why.length;
+    if (!why.length) return;
+    node.appendChild(el("strong", null, "Not up to date"));
+    node.appendChild(el("span", null, "The calculations below use data that is not current:"));
+    var ul = el("ul"); why.forEach(function (w) { ul.appendChild(el("li", null, w)); }); node.appendChild(ul);
+  };
+
   UI.reportUrl = function (methodId, ticker, priceOverride) {
     var u = "report.html?m=" + encodeURIComponent(methodId) + "&t=" + encodeURIComponent(ticker);
     if (priceOverride) u += "&p=" + encodeURIComponent(priceOverride);

@@ -117,3 +117,11 @@ td.good{color:var(--good);font-weight:600}
 footer{color:var(--muted);font-size:12.5px;display:flex;flex-direction:column;gap:4px}
 @media (max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:480px){.kpis{grid-template-columns:minmax(0,1fr)}.bar{grid-template-columns:96px minmax(0,1fr) 72px}.fields{grid-template-columns:minmax(0,1fr)}}
+
+/* the big warning shown when the data behind a verdict is not current */
+.banner{background:var(--bad);color:#fff;border-radius:4px;padding:18px 22px;display:flex;flex-direction:column;gap:6px}
+.banner[hidden]{display:none}
+.banner strong{font:700 30px/1.1 var(--display);letter-spacing:.02em;text-transform:uppercase}
+.banner span{font-size:16px;font-weight:500}
+.banner ul{margin:4px 0 0;padding-left:20px;font-size:15px;display:flex;flex-direction:column;gap:4px}
+@media (prefers-color-scheme:dark){.banner{background:#8f2a22}}
