@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buffett stock check</title>
+<meta name="claude:search" content="A stock valuation calculator built on Warren Buffett's owner earnings formula. Type a ticker, load the company's annual figures, and it works out owner earnings, intrinsic value per share by discounted cash flow, the margin of safety against the current price, and six business quality tests. Looks like a ledger sheet with a rubber-stamp verdict. Also known as an intrinsic value calculator, DCF calculator or value investing screener.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a ledger sheet. Ticker bar on top, stamped verdict + valuation left, the working (inputs) right; stacks to one column on phones. */
+:root{--paper:#e9eee6;--sheet:#f7f9f4;--ink:#16241d;--muted:#5a6a60;--rule:#c3cdc2;--accent:#1d4f3c;--good:#1f6b43;--warn:#96650b;--bad:#a3322a;
+--display:"Bodoni Moda",Didot,"Times New Roman",serif;--body:"Instrument Sans","Helvetica Neue",Arial,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--paper:#0f1713;--sheet:#17211c;--ink:#e4ece5;--muted:#93a399;--rule:#30403a;--accent:#8fd0ad;--good:#6fcf97;--warn:#e0b252;--bad:#ee8a80}}
+:root[data-theme="dark"]{color-scheme:dark;--paper:#0f1713;--sheet:#17211c;--ink:#e4ece5;--muted:#93a399;--rule:#30403a;--accent:#8fd0ad;--good:#6fcf97;--warn:#e0b252;--bad:#ee8a80}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:400 15px/1.5 var(--body)}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 48px;display:flex;flex-direction:column;gap:20px}
+h1,h2,h3{font-family:var(--display);font-weight:700;margin:0;text-wrap:balance}
+h2{font-size:20px}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sheet{background:var(--sheet);border:1px solid var(--rule);border-radius:4px;padding:20px}
+.eyebrow{font:600 11px/1 var(--body);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+claude-header,.top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.top h1{font-size:30px;letter-spacing:-.01em}
+.top p{margin:0;color:var(--muted)}
+.lookup{display:flex;gap:10px;flex-wrap:wrap;align-items:stretch}
+.lookup input{flex:1 1 200px;min-width:0;padding:12px 14px;background:var(--sheet);border:1.5px solid var(--ink);border-radius:4px;font:600 20px var(--mono);text-transform:uppercase;letter-spacing:.06em}
+.btn{padding:12px 20px;background:var(--accent);color:var(--sheet);border:0;border-radius:4px;font-weight:600;cursor:pointer}
+.btn:hover{filter:brightness(1.12)}
+.btn[disabled]{opacity:.55;cursor:progress}
+#status{margin:0;color:var(--muted);font-size:13.5px;min-height:1.5em}
+#status.err{color:var(--bad)}
+</style>
+<claude-header class="top">
+  <h1>Buffett stock check</h1>
+  <p>Owner earnings, intrinsic value and margin of safety for any company.</p>
+</claude-header>
+<form class="lookup" id="lookup">
+  <input id="ticker" aria-label="Ticker or company name" placeholder="Ticker or company, e.g. AAPL" value="KO" autocomplete="off" spellcheck="false">
+  <button class="btn" id="go" type="submit">Load figures</button>
+</form>
+<p id="status">Showing an example: Coca-Cola with approximate fiscal 2024 figures. Check them against the annual report before relying on them.</p>
+
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.col{display:flex;flex-direction:column;gap:20px;min-width:0}
+.verdict{display:flex;flex-direction:column;gap:16px;position:relative}
+.co{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap}
+.co h2{font-size:26px}
+.stamp{align-self:flex-start;transform:rotate(-2.5deg);border:3px double currentColor;border-radius:6px;padding:8px 16px;font:700 22px/1.15 var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.stamp.good{color:var(--good)}.stamp.warn{color:var(--warn)}.stamp.bad{color:var(--bad)}
+#why{margin:0;max-width:62ch}
+.bars{display:flex;flex-direction:column;gap:10px}
+.bar{display:grid;grid-template-columns:118px minmax(0,1fr) 84px;gap:10px;align-items:center;font-size:13.5px}
+.bar .track{height:14px;background:color-mix(in srgb,var(--rule) 55%,transparent);border-radius:2px;overflow:hidden}
+.bar .fill{height:100%;width:0;background:var(--ink);transition:width .35s ease}
+.bar.iv .fill{background:var(--accent)}.bar.buy .fill{background:color-mix(in srgb,var(--accent) 55%,var(--sheet))}
+.bar .num{text-align:right;font-weight:600}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border-top:1px solid var(--rule);padding-top:14px}
+.kpis div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.kpis .num{font-size:19px;font-weight:600;overflow-wrap:anywhere}
+@media (max-width:480px){.kpis{grid-template-columns:minmax(0,1fr)}.bar{grid-template-columns:96px minmax(0,1fr) 72px}}
+</style>
+<div class="grid">
+<div class="col">
+  <section class="sheet verdict" aria-live="polite">
+    <div class="co"><h2 id="coName"></h2><span class="eyebrow" id="coMeta"></span></div>
+    <div class="stamp" id="stamp"></div>
+    <p id="why"></p>
+    <div class="bars">
+      <div class="bar"><span>Price today</span><div class="track"><div class="fill" id="bPrice"></div></div><span class="num" id="vPrice"></span></div>
+      <div class="bar iv"><span>Intrinsic value</span><div class="track"><div class="fill" id="bIV"></div></div><span class="num" id="vIV"></span></div>
+      <div class="bar buy"><span>Buy below</span><div class="track"><div class="fill" id="bBuy"></div></div><span class="num" id="vBuy"></span></div>
+    </div>
+    <div class="kpis">
+      <div><span class="eyebrow">Owner earnings</span><span class="num" id="kOE"></span></div>
+      <div><span class="eyebrow">Margin of safety</span><span class="num" id="kMoS"></span></div>
+      <div><span class="eyebrow">Quality tests</span><span class="num" id="kQ"></span></div>
+    </div>
+  </section>
+
+<style>
+.tests{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column}
+.tests li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:9px 0;border-top:1px solid var(--rule)}
+.tests .mark{font:700 14px var(--mono)}
+.tests .pass .mark,.tests .pass .num{color:var(--good)}.tests .fail .mark,.tests .fail .num{color:var(--bad)}.tests .na .mark{color:var(--muted)}
+.tests small{display:block;color:var(--muted);font-size:12.5px}
+.tests .num{font-weight:600;white-space:nowrap}
+</style>
+  <section class="sheet">
+    <h2>Business quality</h2>
+    <ul class="tests" id="tests"></ul>
+  </section>
+
+<style>
+.sens{overflow-x:auto;margin-top:12px}
+.sens table{border-collapse:collapse;width:100%;font-size:13.5px}
+.sens th,.sens td{padding:8px 10px;border:1px solid var(--rule);text-align:right}
+.sens th{font-weight:500;color:var(--muted);background:transparent}
+.sens td{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sens td.above{color:var(--good);font-weight:600}.sens td.mid{outline:2px solid var(--ink);outline-offset:-2px}
+.note{color:var(--muted);font-size:13px;margin:10px 0 0;max-width:65ch}
+</style>
+  <section class="sheet">
+    <h2>How much the answer moves</h2>
+    <div class="sens"><table id="sens" aria-label="Intrinsic value per share at different growth and discount rates"></table></div>
+    <p class="note">Intrinsic value per share at other growth and discount rates. Green cells sit above today's price. If only the optimistic corner is green, the case rests on the assumptions.</p>
+  </section>
+</div>
+
+<style>
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;margin-top:12px}
+@media (max-width:420px){.fields{grid-template-columns:minmax(0,1fr)}}
+.fields label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted);min-width:0}
+.fields input{width:100%;padding:8px 10px;background:var(--paper);border:1px solid var(--rule);border-radius:3px;font:500 15px var(--mono);font-variant-numeric:tabular-nums;color:var(--ink)}
+.fields .wide{grid-column:1/-1}
+.work{margin:14px 0 0;padding:12px 14px;background:var(--paper);border-left:3px solid var(--accent);font:13px/1.7 var(--mono);overflow-x:auto;white-space:pre}
+details summary{cursor:pointer;font-weight:600}
+details p{color:var(--muted);font-size:13.5px;max-width:65ch}
+</style>
+<div class="col">
+  <section class="sheet">
+    <h2>Company figures</h2>
+    <p class="note" id="unit">In millions, from the latest annual report. Edit any number and the result updates.</p>
+    <div class="fields">
+      <label class="wide">Company<input id="f_name" type="text"></label>
+      <label>Fiscal year<input id="f_fy" type="text" inputmode="numeric"></label>
+      <label>Currency<input id="f_cur" type="text" maxlength="4"></label>
+      <label>Share price today<input id="f_price" type="number" step="any" min="0"></label>
+      <label>Shares outstanding (millions)<input id="f_shares" type="number" step="any" min="0"></label>
+      <label>Revenue<input id="f_rev" type="number" step="any"></label>
+      <label>Net income<input id="f_ni" type="number" step="any"></label>
+      <label>Depreciation and amortization<input id="f_da" type="number" step="any"></label>
+      <label>Capital spending, 3-year average<input id="f_capex" type="number" step="any" min="0"></label>
+      <label>Shareholders' equity<input id="f_eq" type="number" step="any"></label>
+      <label>Long-term debt<input id="f_debt" type="number" step="any" min="0"></label>
+      <label>Earnings per share, latest<input id="f_eps" type="number" step="any"></label>
+      <label>Earnings per share, 5 years earlier<input id="f_eps5" type="number" step="any"></label>
+    </div>
+  </section>
+
+  <section class="sheet">
+    <h2>Your assumptions</h2>
+    <div class="fields">
+      <label>Growth, years 1 to 10 (%)<input id="a_g" type="number" step="0.5"></label>
+      <label>Growth after year 10 (%)<input id="a_t" type="number" step="0.5" value="2.5"></label>
+      <label>Discount rate (%)<input id="a_d" type="number" step="0.5" value="10"></label>
+      <label>Margin of safety you require (%)<input id="a_mos" type="number" step="5" value="30"></label>
+      <label class="wide">10-year Treasury yield (%), check today's rate<input id="a_ty" type="number" step="0.1" value="4.5"></label>
+    </div>
+    <div class="work" id="work" aria-label="The calculation, step by step"></div>
+  </section>
+
+  <section class="sheet">
+    <details>
+      <summary>Where the method comes from, and its limits</summary>
+      <p><strong>Owner earnings.</strong> In Berkshire Hathaway's 1986 shareholder letter, Buffett defined them as reported earnings, plus depreciation, amortization and other non-cash charges, minus the average yearly capital spending the business needs to hold its position. He calls that last figure a guess. This page uses the 3-year average of all capital spending, which understates owner earnings for a company investing heavily in growth.</p>
+      <p><strong>Intrinsic value.</strong> Buffett describes it as the cash a business can pay out over its remaining life, discounted to today. Here that is ten years of growing owner earnings plus a terminal value, divided by the share count. He has never published a spreadsheet version; the two-stage model and the 10% default rate are common practice among his followers.</p>
+      <p><strong>Margin of safety.</strong> Buy only when price sits well below your estimate, to cover the errors in it. 25% to 50% is the usual range.</p>
+      <p><strong>Quality tests.</strong> Rules of thumb drawn from his letters and from books about his method, such as return on equity above 15% and debt a few years of profit could repay. They screen; they do not judge management or the durability of a competitive advantage, which he weighs first.</p>
+      <p><strong>Limits.</strong> Banks, insurers and other financial companies do not fit this model. Loaded figures come from Claude's memory of past filings, not a live market feed, so the price and the year can be out of date. This is a calculator, not investment advice.</p>
+    </details>
+  </section>
+</div>
+</div>
+</div>
+
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var NUM=["price","shares","rev","ni","da","capex","eq","debt","eps","eps5"];
+var EXAMPLE={name:"The Coca-Cola Company",fy:"2024",cur:"USD",price:70,shares:4320,rev:47060,ni:10630,da:1075,capex:1900,eq:24860,debt:42375,eps:2.46,eps5:2.07};
+
+function val(id){var v=parseFloat($(id).value);return isFinite(v)?v:null}
+function sym(){var c=($("f_cur").value||"").trim().toUpperCase();return c==="USD"||!c?"$":c==="EUR"?"€":c==="GBP"?"£":c+" "}
+function money(v){if(v==null||!isFinite(v))return "n/a";var a=Math.abs(v);return (v<0?"-":"")+sym()+a.toLocaleString("en-US",{minimumFractionDigits:a<1000?2:0,maximumFractionDigits:a<1000?2:0})}
+function big(m){if(m==null||!isFinite(m))return "n/a";var a=Math.abs(m),s=m<0?"-":"";if(a>=1e6)return s+sym()+(a/1e6).toFixed(2)+"T";if(a>=1e3)return s+sym()+(a/1e3).toFixed(1)+"B";return s+sym()+a.toFixed(0)+"M"}
+function pct(v,d){return v==null||!isFinite(v)?"n/a":(v*100).toFixed(d==null?1:d)+"%"}
+
+/* Pure valuation: 10 years of owner earnings growing at g, then a perpetuity growing at t, all discounted at d. */
+function equityValue(oe,g,d,t){
+  if(!(oe>0)||!(d>t))return null;
+  var pv=0,cf=oe;
+  for(var y=1;y<=10;y++){cf*=1+g;pv+=cf/Math.pow(1+d,y)}
+  var tv=cf*(1+t)/(d-t);
+  return {stage:pv,terminal:tv/Math.pow(1+d,10),total:pv+tv/Math.pow(1+d,10)};
+}
+
+function fill(d){
+  $("f_name").value=d.name||"";$("f_fy").value=d.fy||"";$("f_cur").value=d.cur||"USD";
+  NUM.forEach(function(k){$("f_"+k).value=d[k]==null||!isFinite(d[k])?"":d[k]});
+  var g=4;
+  if(d.eps>0&&d.eps5>0){g=(Math.pow(d.eps/d.eps5,1/5)-1)*100}
+  $("a_g").value=Math.max(0,Math.min(10,Math.round(g*2)/2));
+}
+
+function test(label,hint,value,pass,shown){return {label:label,hint:hint,pass:value==null?null:pass,shown:value==null?"n/a":shown}}
+
+function render(){
+  var f={};NUM.forEach(function(k){f[k]=val("f_"+k)});
+  var g=(val("a_g")||0)/100,t=(val("a_t")||0)/100,d=(val("a_d")||0)/100,mos=(val("a_mos")||0)/100,ty=(val("a_ty")||0)/100;
+  var oe=f.ni!=null&&f.da!=null&&f.capex!=null?f.ni+f.da-f.capex:null;
+  var ev=oe!=null?equityValue(oe,g,d,t):null;
+  var iv=ev&&f.shares>0?ev.total/f.shares:null;
+  var buy=iv!=null?iv*(1-mos):null;
+  var actual=iv!=null&&f.price>0?(iv-f.price)/iv:null;
+  var mcap=f.price>0&&f.shares>0?f.price*f.shares:null;
+
+  $("coName").textContent=$("f_name").value||"Company";
+  $("coMeta").textContent=(($("ticker").value||"").trim().toUpperCase()+" · FY "+($("f_fy").value||"?")).trim();
+  $("unit").textContent="In millions of "+(($("f_cur").value||"USD").toUpperCase())+", from the latest annual report. Edit any number and the result updates.";
+
+  var roe=f.ni!=null&&f.eq>0?f.ni/f.eq:null;
+  var margin=f.ni!=null&&f.rev>0?f.ni/f.rev:null;
+  var payoff=f.debt!=null&&f.ni>0?f.debt/f.ni:null;
+  var capI=f.capex!=null&&f.ni>0?f.capex/f.ni:null;
+  var cagr=f.eps>0&&f.eps5>0?Math.pow(f.eps/f.eps5,1/5)-1:null;
+  var oey=oe!=null&&mcap?oe/mcap:null;
+  var tests=[
+    test("Return on equity of 15% or more","Profit earned on shareholders' money",roe,roe>=.15,pct(roe)),
+    test("Net margin of 10% or more","A sign of pricing power",margin,margin>=.10,pct(margin)),
+    test("Debt repayable in 4 years of profit","Long-term debt divided by net income",payoff,payoff<=4,payoff==null?"":payoff.toFixed(1)+" yrs"),
+    test("Capital spending under half of profit","Light reinvestment needs",capI,capI<=.5,pct(capI,0)),
+    test("Earnings per share grew over 5 years","Yearly rate of growth",cagr,cagr>0,pct(cagr)+" a yr"),
+    test("Owner earnings yield beats Treasuries","Owner earnings divided by market value, against "+pct(ty),oey,oey>=ty,pct(oey))
+  ];
+  var ul=$("tests");ul.textContent="";
+  var passed=0,counted=0;
+  tests.forEach(function(x){
+    if(x.pass!=null){counted++;if(x.pass)passed++}
+    var li=document.createElement("li");li.className=x.pass==null?"na":x.pass?"pass":"fail";
+    var m=document.createElement("span");m.className="mark";m.textContent=x.pass==null?"–":x.pass?"✓":"✗";
+    var b=document.createElement("span");b.textContent=x.label;var s=document.createElement("small");s.textContent=x.hint;b.appendChild(s);
+    var n=document.createElement("span");n.className="num";n.textContent=x.shown;
+    li.appendChild(m);li.appendChild(b);li.appendChild(n);ul.appendChild(li);
+  });
+  var quality=counted>=4&&passed>=Math.ceil(counted*.8);
+
+  var stamp=$("stamp"),why=$("why"),cls="",word="",text="";
+  if(oe==null||f.price==null||f.shares==null){word="Figures missing";text="Fill in net income, depreciation, capital spending, shares and price to get a result."}
+  else if(oe<=0){cls="bad";word="Nothing to value";text="Owner earnings are negative, so the business consumes more cash than it earns. This method has no value to put on it."}
+  else if(iv==null){word="Check assumptions";text="The discount rate must be higher than the growth rate after year 10."}
+  else if(quality&&f.price<=buy){cls="good";word="Passes the screen";text="The business passes "+passed+" of "+counted+" quality tests and trades "+pct(actual,0)+" below estimated intrinsic value, more than the "+pct(mos,0)+" you require."}
+  else if(quality&&f.price<=iv){cls="warn";word="Thin margin";text="A quality business priced "+pct(actual,0)+" below estimated value. That is short of your "+pct(mos,0)+" margin of safety; the buy-below price is "+money(buy)+"."}
+  else if(quality){cls="warn";word="Good business, full price";text="It passes "+passed+" of "+counted+" quality tests, but the price is "+pct(f.price/iv-1,0)+" above estimated intrinsic value. On these assumptions it would need to fall to "+money(buy)+"."}
+  else if(f.price<=buy){cls="warn";word="Cheap, weak quality";text="The price is below your buy level, but the business passes only "+passed+" of "+counted+" quality tests. Buffett's method puts business quality before a low price."}
+  else{cls="bad";word="Does not pass";text="It passes "+passed+" of "+counted+" quality tests and trades "+(f.price>iv?pct(f.price/iv-1,0)+" above":pct(actual,0)+" below")+" estimated intrinsic value."}
+  stamp.className="stamp "+cls;stamp.textContent=word;why.textContent=text;
+
+  var top=Math.max(f.price||0,iv||0,buy||0)||1;
+  [["bPrice",f.price],["bIV",iv],["bBuy",buy]].forEach(function(p){$(p[0]).style.width=(p[1]>0?Math.max(1,p[1]/top*100):0)+"%"});
+  $("vPrice").textContent=money(f.price);$("vIV").textContent=money(iv);$("vBuy").textContent=money(buy);
+  $("kOE").textContent=big(oe);
+  $("kMoS").textContent=actual==null?"n/a":pct(actual,0);
+  $("kMoS").style.color=actual==null?"":actual>=mos?"var(--good)":actual>=0?"var(--warn)":"var(--bad)";
+  $("kQ").textContent=passed+" of "+counted;
+
+  var w=[];
+  w.push("Net income                 "+big(f.ni));
+  w.push("+ Depreciation, amortiz.   "+big(f.da));
+  w.push("- Capital spending (avg)   "+big(f.capex));
+  w.push("= Owner earnings           "+big(oe));
+  if(ev){
+    w.push("");
+    w.push("Years 1-10, discounted     "+big(ev.stage));
+    w.push("+ After year 10            "+big(ev.terminal));
+    w.push("= Value of the business    "+big(ev.total));
+    w.push("/ Shares                   "+(f.shares||0).toLocaleString("en-US")+"M");
+    w.push("= Intrinsic value/share    "+money(iv));
+    w.push("x (1 - "+pct(mos,0)+" safety)       "+money(buy));
+  }
+  $("work").textContent=w.join("\n");
+
+  var tb=$("sens");tb.textContent="";
+  var gs=[g-.02,g,g+.02],ds=[d-.02,d,d+.02];
+  var hr=tb.insertRow();var th0=document.createElement("th");th0.textContent="Discount \\ Growth";th0.style.textAlign="left";hr.appendChild(th0);
+  gs.forEach(function(x){var th=document.createElement("th");th.textContent=pct(x,1);hr.appendChild(th)});
+  ds.forEach(function(dd,i){
+    var r=tb.insertRow();var th=document.createElement("th");th.textContent=pct(dd,1);th.style.textAlign="left";r.appendChild(th);
+    gs.forEach(function(gg,j){
+      var c=r.insertCell();var e=oe!=null?equityValue(oe,gg,dd,t):null;var v=e&&f.shares>0?e.total/f.shares:null;
+      c.textContent=money(v);if(v!=null&&f.price>0&&v>=f.price)c.className="above";if(i===1&&j===1)c.className+=" mid";
+    });
+  });
+}
+
+/* Look up a company's figures by asking Claude. Answers are data: they only ever go into input values. */
+var samplePromise=null;
+function getSample(){
+  if(!samplePromise){samplePromise=(window.claude&&typeof window.claude.use==="function")?window.claude.use("sample").catch(function(){return null}):Promise.resolve(null)}
+  return samplePromise;
+}
+function setStatus(msg,err){var s=$("status");s.textContent=msg;s.className=err?"err":""}
+function n(v){v=typeof v==="string"?parseFloat(v.replace(/,/g,"")):v;return typeof v==="number"&&isFinite(v)?v:null}
+
+async function lookup(q){
+  var btn=$("go");btn.disabled=true;setStatus("Asking Claude for "+q+"'s annual figures…");
+  try{
+    var sample=await getSample();
+    if(!sample){setStatus("Lookup is not available in this view. Type the figures from the annual report into the boxes instead.",true);return}
+    var prompt="You supply company financials for a valuation calculator. Company or ticker: \""+q.replace(/["\\]/g,"")+"\".\n"+
+      "Reply with ONE JSON object and nothing else, with these keys:\n"+
+      "found (boolean), name, ticker, currency (ISO code of the share price), fiscalYear (most recent full fiscal year you know reliably), "+
+      "price (last share price you know), priceAsOf (month and year of that price), shares (diluted shares outstanding, millions), "+
+      "revenue, netIncome (attributable to shareholders), da (depreciation and amortization), capex (average annual capital expenditure over the last 3 fiscal years, positive number), "+
+      "equity (shareholders' equity, may be negative), ltDebt (long-term debt), epsNow (diluted EPS for fiscalYear), eps5 (diluted EPS five fiscal years earlier, split-adjusted).\n"+
+      "All money amounts in millions of the share-price currency, except price, epsNow and eps5 which are per share. For an ADR, use per-ADR price, ADR-equivalent share count and EPS, and convert financials to the ADR currency. "+
+      "Use null for any figure you do not know; do not invent numbers. If you cannot identify the company, return {\"found\":false}.";
+    var d;
+    if(typeof sample.json==="function"){d=await sample.json(prompt)}
+    else{var r=await sample(prompt);d=JSON.parse((r.text.match(/\{[\s\S]*\}/)||["{}"])[0])}
+    if(!d||d.found===false||!d.name){setStatus("Claude could not identify \""+q+"\". Try the exchange ticker or the full company name.",true);return}
+    fill({name:String(d.name).slice(0,80),fy:String(d.fiscalYear==null?"":d.fiscalYear).slice(0,8),cur:String(d.currency||"USD").slice(0,4),
+      price:n(d.price),shares:n(d.shares),rev:n(d.revenue),ni:n(d.netIncome),da:n(d.da),capex:n(d.capex)==null?null:Math.abs(n(d.capex)),eq:n(d.equity),debt:n(d.ltDebt),eps:n(d.epsNow),eps5:n(d.eps5)});
+    if(d.ticker)$("ticker").value=String(d.ticker).slice(0,12).toUpperCase();
+    render();
+    setStatus("Loaded from Claude's memory of fiscal "+String(d.fiscalYear==null?"?":d.fiscalYear).slice(0,8)+" filings; share price as of "+String(d.priceAsOf||"an unknown date").slice(0,30)+". Enter today's price and check the figures against the annual report.");
+  }catch(e){
+    var code=e&&e.code;
+    setStatus(code==="not_granted"?"Lookup needs your permission to ask Claude. Press Load figures again to allow it, or type the figures in by hand."
+      :code==="rate_limited"?"Too many lookups just now. Wait a minute and try again."
+      :"The lookup failed. Try again, or type the figures in by hand.",true);
+  }finally{btn.disabled=false}
+}
+
+$("lookup").addEventListener("submit",function(e){e.preventDefault();var q=$("ticker").value.trim();if(q)lookup(q)});
+document.querySelectorAll(".fields input").forEach(function(i){i.addEventListener("input",render)});
+fill(EXAMPLE);render();
+})();
+</script>
+</body>
+</html>
