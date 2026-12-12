@@ -30,6 +30,13 @@ button,input{font:inherit;color:inherit}
 .note{color:var(--muted);font-size:13px;max-width:70ch}
 .notes{display:flex;flex-direction:column;gap:6px}
 .notes p{font-size:13.5px;padding:8px 12px;background:var(--na-bg);border-left:3px solid var(--muted);max-width:80ch}
+.notes p.warn{background:var(--bad-bg);border-left-color:var(--bad);color:var(--ink);font-weight:500}
+.settings summary{cursor:pointer;font-weight:600}
+.settings .fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+.settings select{width:100%;padding:8px 10px;background:var(--paper);border:1px solid var(--rule);border-radius:3px;font:500 14px var(--body);color:var(--ink)}
+.settings .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.settings p{font-size:13.5px;color:var(--muted);max-width:75ch;margin-top:10px}
+@media (max-width:700px){.settings .fields{grid-template-columns:minmax(0,1fr)}}
 
 /* lookup form */
 .lookup{display:flex;flex-direction:column;gap:12px}

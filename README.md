@@ -19,14 +19,27 @@ The formulas live in `js/core.js`, one function per method. To add a method, wri
 
 ## Where the data comes from
 
-| Data | Source | When |
-| --- | --- | --- |
-| Company figures (income, balance sheet, cash flow) | [Quotelinks SEC Fundamentals API](https://www.quotelinks.com/api/sec-fundamentals/), rebuilt nightly from SEC EDGAR | Fetched in your browser each time you click Analyse |
-| Share prices and market value | Nasdaq stock list for market value, Nasdaq quote service for the latest close | GitHub Action, every weekday evening |
-| 10-year Treasury yield | US Treasury daily yield curve | GitHub Action, every weekday evening |
-| Greenblatt ranks | Built from prices and SEC filings stored in `data/f` | Only after a local data build (see below) |
+**Company figures** come from the first source that answers when you click Analyse:
 
-Clicking Analyse on the live site needs no setup: the figures come straight from the API (free, no key) and cover the last twelve months reported, up to the company's latest quarterly filing. The Quotelinks API is free for personal, non-commercial use and does not allow redistribution, so its data is never stored in this repo.
+| Order | Source | Needs | What you get |
+| --- | --- | --- | --- |
+| 1 | [Quotelinks SEC Fundamentals API](https://www.quotelinks.com/api/sec-fundamentals/), rebuilt nightly from SEC EDGAR | Nothing | Last twelve months, up to the latest quarterly filing |
+| 2 | [Financial Modeling Prep](https://site.financialmodelingprep.com/) | A free key (250 calls a day; one analysis uses 4) | Full fiscal years, five years of history |
+| 3 | The copy of SEC filings stored in `data/f` | A local data build (see below) | Full fiscal years, as old as the last build |
+
+When the site falls back to source 2 it says "Backup figures". When it falls back to source 3 it shows a red "Not up to date" warning with the date the copy was built.
+
+**Price** is live from [Finnhub](https://finnhub.io/) when a free key is saved (60 calls a minute). Without one, it is the last Nasdaq close, refreshed by a GitHub Action every weekday evening.
+
+**Keys.** Create free accounts at Finnhub and Financial Modeling Prep, then paste the keys under "Data sources and keys" on the site. They are saved in your browser only, never in this repo. The same panel lets you force one source, which is handy for testing a fallback.
+
+| Other data | Source | When |
+| --- | --- | --- |
+| Market value, sector, stored closing prices | Nasdaq stock list and quote service | GitHub Action, every weekday evening |
+| 10-year Treasury yield | US Treasury daily yield curve | GitHub Action, every weekday evening |
+| Greenblatt ranks | Built from prices and the stored SEC copy | Only after a local data build |
+
+The Quotelinks API and Financial Modeling Prep's free plan are for personal, non-commercial use, and their data is never stored in this repo.
 
 ### What counts toward a verdict
 
@@ -72,7 +85,7 @@ Then open http://localhost:8000. Here every click on Analyse fetches that compan
 ## Limits
 
 - US filers reporting in US dollars under US GAAP. Foreign companies filing under IFRS are not covered.
-- The price is the last one stored by the weekday build, not an intraday quote. Type a price in the box to override it.
+- Without a Finnhub key the price is the last stored close, not an intraday quote. You can also type a price in the box.
 - Without a local data build, the Greenblatt verdict uses fixed marks (10% earnings yield, 25% return on capital) instead of a rank.
 - Banks, insurers and other financial companies do not fit most of these measures; the page says so when it sees one.
 - This is a calculator, not investment advice.

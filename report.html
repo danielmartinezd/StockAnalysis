@@ -6,7 +6,7 @@
 <title>Stock report</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/site.css?v=10">
+<link rel="stylesheet" href="css/site.css?v=11">
 </head>
 <body>
 <div class="wrap">
@@ -67,8 +67,8 @@
   <footer id="foot"></footer>
 </div>
 
-<script src="js/core.js?v=10"></script>
-<script src="js/ui.js?v=10"></script>
+<script src="js/core.js?v=11"></script>
+<script src="js/ui.js?v=11"></script>
 <script>
 (function () {
   "use strict";
@@ -109,7 +109,7 @@
       });
     }
     var k = $("kpis"); k.textContent = ""; if (r.kpis && r.kpis.length) k.appendChild(UI.kpis(r.kpis));
-    var notes = $("coNotes"); notes.textContent = ""; ctx.notes.forEach(function (n) { notes.appendChild(el("p", null, n)); });
+    UI.notes($("coNotes"), ctx);
 
     var ul = $("tests"), rec = $("record"); ul.textContent = ""; rec.textContent = "";
     var counted = (r.checks || []).filter(function (x) { return !x.info; }), info = (r.checks || []).filter(function (x) { return x.info; });
@@ -166,7 +166,7 @@
   $("in_price").addEventListener("input", function () {
     var v = parseFloat($("in_price").value);
     if (!ctx || !(v > 0)) return;
-    ctx.price = v; ctx.priceIsOverride = v !== ctx.listedPrice; ctx.mcap = ctx.sh ? v * ctx.sh : null;
+    ctx.price = v; ctx.priceIsOverride = true; ctx.priceLive = false; ctx.mcap = ctx.sh ? v * ctx.sh : null;
     render(false); tabs();
   });
 

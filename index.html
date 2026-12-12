@@ -6,7 +6,7 @@
 <title>Stock analysis</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/site.css?v=10">
+<link rel="stylesheet" href="css/site.css?v=11">
 </head>
 <body>
 <div class="wrap">
@@ -26,6 +26,24 @@
   <p class="status" id="status">Enter a US-listed company. Leave the price empty to use the last market price on file.</p>
   <div class="suggest" id="suggest"></div>
 
+  <details class="sheet settings" id="settings">
+    <summary>Data sources and keys</summary>
+    <p>Company figures come live from a free service. Add free keys here for a live price (Finnhub) and for backup figures (Financial Modeling Prep). Keys are saved in this browser only and are never sent anywhere except to the service they belong to.</p>
+    <div class="fields">
+      <label>Finnhub key (live price)<input id="k_finnhub" type="password" autocomplete="off" spellcheck="false" placeholder="not set"></label>
+      <label>Financial Modeling Prep key (backup figures)<input id="k_fmp" type="password" autocomplete="off" spellcheck="false" placeholder="not set"></label>
+      <label>Company figures from
+        <select id="k_src">
+          <option value="auto">Automatic: live, then backup, then SEC copy</option>
+          <option value="quotelinks">Live service only</option>
+          <option value="fmp">Financial Modeling Prep only</option>
+          <option value="sec">Stored SEC copy only</option>
+        </select>
+      </label>
+    </div>
+    <div class="row"><button class="btn" id="k_save" type="button">Save</button><span class="status" id="k_state"></span></div>
+  </details>
+
   <section class="sheet" id="company" hidden>
     <div class="co"><h2 id="coName"></h2><span class="eyebrow" id="coMeta"></span></div>
     <div id="coFacts" style="margin-top:8px"></div>
@@ -38,8 +56,8 @@
   <footer id="foot"></footer>
 </div>
 
-<script src="js/core.js?v=10"></script>
-<script src="js/ui.js?v=10"></script>
+<script src="js/core.js?v=11"></script>
+<script src="js/ui.js?v=11"></script>
 <script>
 (function () {
   "use strict";
@@ -72,8 +90,7 @@
     $("coName").textContent = co.name;
     $("coMeta").textContent = ctx.t + (co.industry ? " · " + co.industry : "");
     var facts = $("coFacts"); facts.textContent = ""; facts.appendChild(UI.companyFacts(ctx));
-    var notes = $("coNotes"); notes.textContent = "";
-    ctx.notes.forEach(function (n) { notes.appendChild(el("p", null, n)); });
+    UI.notes($("coNotes"), ctx);
 
     var cards = $("cards"); cards.textContent = "";
     var good = 0, judged = 0;
@@ -101,11 +118,18 @@
       var ctx = await SA.load(q, isFinite(p) ? p : null);
       $("ticker").value = ctx.t;
       render(ctx);
-      setStatus(ctx.priceIsOverride ? "Using your price of " + SA.fmt.money(ctx.price) + "." : ctx.liveSource === "local" && ctx.price ? "Live: filings from the SEC and the Nasdaq quote fetched just now (" + ctx.asOf + ")." : ctx.liveSource === "quotelinks" && ctx.price ? "Filings fetched just now" + (ctx.co.filed ? " (latest report filed " + ctx.co.filed + ")" : "") + ". Price is the close of " + (ctx.asOf || "an unknown date") + (ctx.priceOld ? ", or up to two days older for this share" : "") + "." : ctx.price ? "Using the last market price on file" + (ctx.asOf ? ", from " + ctx.asOf : "") + "." : "No market price on file for this share. Type one in the price box and analyse again.", !ctx.price);
+      var line = UI.sourceLine(ctx);
+      setStatus(line.text, line.bad);
       if (pushUrl) try { history.replaceState(null, "", "?t=" + encodeURIComponent(ctx.t)); } catch (e) { /* file:// */ }
     } catch (e) {
       current = null; $("company").hidden = true; $("cards").textContent = "";
-      if (e && e.code === "busy") { setStatus("The data service is busy. Wait a few seconds and try again.", true); }
+      if (e && e.code === "sources_down") {
+        var w = e.why || {};
+        setStatus("The live data service " + (w.quotelinks === "busy" ? "is over its request limit" : "could not be reached") + " and no backup answered: " +
+          (w.fmp === "no_key" ? "no Financial Modeling Prep key is saved" : w.fmp === "fmp_limit" ? "the Financial Modeling Prep daily limit is used up" : w.fmp === "fmp_key" ? "Financial Modeling Prep rejected the key" : w.fmp === "fmp_plan" ? "this company is outside the free Financial Modeling Prep plan" : w.fmp ? "Financial Modeling Prep did not answer" : "no backup was tried") +
+          (w.sec ? ", and the stored SEC copy has no file for this company" : "") + ". Try again in a minute, or open Data sources and keys.", true);
+      }
+      else if (e && e.code === "busy") { setStatus("The data service is busy. Wait a few seconds and try again.", true); }
       else if (e && e.code === "source_unreachable") { setStatus("The SEC could not be reached just now. Check your connection and that SEC_USER_AGENT is set, then try again.", true); }
       else if (e && e.code === "no_data") { setStatus("No company filings are loaded yet. Run scripts/build_data.py on your computer and push the data folder (see the README).", true); }
       else {
@@ -122,6 +146,24 @@
       }
     } finally { btn.disabled = false; }
   }
+
+  /* keys and source preference, kept in this browser */
+  function showKeys() {
+    $("k_finnhub").value = ""; $("k_fmp").value = "";
+    $("k_finnhub").placeholder = SA.settings.get("finnhub") ? "saved (type to replace)" : "not set";
+    $("k_fmp").placeholder = SA.settings.get("fmp") ? "saved (type to replace)" : "not set";
+    var src = SA.settings.get("src") || "auto"; $("k_src").value = ["auto", "quotelinks", "fmp", "sec"].indexOf(src) >= 0 ? src : "auto";
+    $("k_state").textContent = "Live price: " + (SA.settings.get("finnhub") ? "Finnhub key saved" : "off") + ". Backup figures: " + (SA.settings.get("fmp") ? "Financial Modeling Prep key saved" : "off") + ".";
+  }
+  $("k_save").addEventListener("click", function () {
+    var a = $("k_finnhub").value.trim(), b = $("k_fmp").value.trim();
+    if (a) SA.settings.set("finnhub", a === "-" ? "" : a);
+    if (b) SA.settings.set("fmp", b === "-" ? "" : b);
+    SA.settings.set("src", $("k_src").value === "auto" ? "" : $("k_src").value);
+    showKeys();
+    var q = $("ticker").value.trim(); if (q && current) analyse(q, false);
+  });
+  showKeys();
 
   $("lookup").addEventListener("submit", function (e) { e.preventDefault(); var q = $("ticker").value.trim(); if (q) analyse(q, true); });
   UI.footer($("foot"));

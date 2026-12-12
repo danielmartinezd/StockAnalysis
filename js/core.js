@@ -93,22 +93,43 @@
         else if (r.status === 502) throw { code: "source_unreachable" };
       } catch (e) { if (e && e.code) throw e; /* plain file server: fall back to the stored files */ }
     }
-    /* Hosted site: fetch the company's filings from the Quotelinks SEC Fundamentals API on every click. */
+    /* Hosted site. Company figures come from the first source that answers:
+       1. Quotelinks (live, last twelve months)  2. Financial Modeling Prep (needs a free key, full fiscal years)
+       3. the copy of SEC filings stored in this repo (full fiscal years, as old as its last build). */
+    var source = live ? "local" : null, why = {};
     if (!doc) {
-      try { doc = await quotelinks(t); live = { source: "quotelinks" }; }
-      catch (e) { if (e && e.code === "not_found") { var stored = null; try { stored = await getJSON("data/f/" + t + ".json"); } catch (e2) { throw e; } doc = stored; } }
-      if (doc) { try { prices = await getJSON("data/prices.json"); } catch (e) { /* prices are optional */ } }
-    }
-    if (!doc) {
-      try { doc = await getJSON("data/f/" + t + ".json"); }
-      catch (e) {
-        var built = true;
-        try { built = (await getJSON("data/status.json")).companies > 0; } catch (e2) { built = false; }
-        throw { code: built ? "not_found" : "no_data" };
+      var pref = SA.settings.get("src") || "auto";
+      var order = pref === "auto" ? ["quotelinks", "fmp", "sec"] : [pref];
+      for (var oi = 0; oi < order.length && !doc; oi++) {
+        var name = order[oi];
+        try {
+          if (name === "quotelinks") doc = await quotelinks(t);
+          else if (name === "fmp") {
+            var fk = SA.settings.get("fmp");
+            if (!fk) { why.fmp = "no_key"; continue; }
+            doc = await fmp(t, fk);
+          } else doc = await getJSON("data/f/" + t + ".json");
+          source = name;
+        } catch (e) { why[name] = (e && e.code) || (name === "sec" ? "missing" : "source_unreachable"); }
+      }
+      if (!doc) {
+        var gone = function (n) { return why[n] === "not_found" || why[n] === "missing"; };
+        /* unknown company when the source that was asked says so; otherwise the sources themselves failed */
+        if (order[0] === "quotelinks" ? why.quotelinks === "not_found" : gone(order[0])) throw { code: "not_found", why: why };
+        throw { code: "sources_down", why: why };
       }
       try { prices = await getJSON("data/prices.json"); } catch (e) { /* prices are optional */ }
     }
     var co = new Company(doc), notes = [];
+    /* say plainly when the figures are not the live ones */
+    var reason = why.quotelinks === "busy" ? "is over its request limit" : why.quotelinks === "not_found" ? "does not cover this company" : "could not be reached";
+    if (source === "fmp") notes.push({ warn: false, text: "Backup figures. " + (why.quotelinks ? "The main data service " + reason + ", so these" : "These") + " come from Financial Modeling Prep. They are full fiscal years (latest: " + co.period(0) + "), not the last twelve months." });
+    if (source === "sec") {
+      var builtOn = null;
+      try { builtOn = (await getJSON("data/status.json")).filingsAsOf; } catch (e) { /* unknown */ }
+      var fmpWhy = why.fmp === "no_key" ? " and no Financial Modeling Prep key is saved" : why.fmp === "fmp_limit" ? " and the Financial Modeling Prep daily limit is used up" : why.fmp ? " and Financial Modeling Prep did not answer" : "";
+      notes.push({ warn: true, text: "Not up to date. " + (why.quotelinks ? "The main data service " + reason + fmpWhy + ", so this" : "This") + " uses the copy of SEC filings stored on " + (builtOn || "an unknown date") + ". It holds full fiscal years (latest: " + co.period(0) + ") and misses anything filed since, so the verdicts may be out of date." });
+    }
     try { magic = await getJSON("data/magic.json"); } catch (e) { /* ranks are optional */ }
     var row = prices && prices.p ? prices.p[t] : null;
     var listedPrice = row ? row[0] : null, listedCap = row ? row[1] : null;
@@ -127,7 +148,12 @@
         if (r > 1.6 || r < 0.6) notes.push("The share count in the filings and the listed market value disagree. This can mean several share classes or a large recent share issue, so treat per-share results with care.");
       }
     }
-    var price = ok(priceOverride) && priceOverride > 0 ? priceOverride : listedPrice;
+    var isOverride = ok(priceOverride) && priceOverride > 0, price = isOverride ? priceOverride : listedPrice;
+    var priceLive = false, priceTime = null, hk = SA.settings.get("finnhub");
+    if (!isOverride && hk && source !== "local") {
+      try { var q = await finnhubQuote(t, hk); price = q.price; priceLive = true; priceTime = q.time; }
+      catch (e) { why.finnhub = (e && e.code) || "source_unreachable"; }
+    }
     sh = co.v("sh");
     /* shares outstanding today: listed market value / listed price when it agrees with the filings, else the filings' diluted count */
     var shNow = sh;
@@ -139,14 +165,104 @@
     var fin = /financ/i.test(co.sector);
     if (fin) notes.push("This is a financial company. Banks and insurers do not fit measures built on working capital, debt and capital spending, so read these results with caution.");
     return {
-      co: co, t: t, price: price, listedPrice: listedPrice, priceIsOverride: price !== listedPrice,
+      co: co, t: t, price: price, listedPrice: listedPrice, priceIsOverride: isOverride, priceLive: priceLive, priceTime: priceTime, source: source, why: why,
       sh: shNow || null, mcap: price && shNow ? price * shNow : null,
       t10: prices && ok(prices.t10) ? prices.t10 / 100 : null, t10Date: prices ? prices.t10Date : null,
-      priceOld: !!(row && row[2] === 0) && price === listedPrice, stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
+      priceOld: !!(row && row[2] === 0) && !isOverride && !priceLive, stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
       magic: magic && magic.r && magic.r[t] ? { ey: magic.r[t][0], roc: magic.r[t][1], rank: magic.r[t][2], n: magic.n, asOf: magic.asOf } : null,
       magicLoaded: !!magic
     };
   };
+
+  /* keys and preferences live in this browser only (localStorage); they are never written to the repo */
+  SA.settings = {
+    get: function (k) {
+      if (k === "src" && typeof location !== "undefined") { var u = new URLSearchParams(location.search).get("src"); if (u) return u; }
+      try { return localStorage.getItem("sa:" + k) || ""; } catch (e) { return ""; }
+    },
+    set: function (k, v) { try { if (v) localStorage.setItem("sa:" + k, v); else localStorage.removeItem("sa:" + k); } catch (e) { /* no storage */ } }
+  };
+
+  /* ---------- live price: Finnhub quote (free key, 60 calls a minute) ---------- */
+  async function finnhubQuote(t, key) {
+    var r = await fetch("https://finnhub.io/api/v1/quote?symbol=" + encodeURIComponent(t.replace(/-/g, ".")) + "&token=" + encodeURIComponent(key));
+    if (r.status === 401 || r.status === 403) throw { code: "finnhub_key" };
+    if (r.status === 429) throw { code: "finnhub_limit" };
+    if (!r.ok) throw { code: "source_unreachable" };
+    var q = await r.json();
+    if (!ok(q.c) || q.c <= 0) throw { code: "not_found" };
+    var d = q.t ? new Date(q.t * 1000) : null;
+    return { price: q.c, time: d ? d.toISOString().slice(0, 16).replace("T", " ") + " UTC" : null };
+  }
+
+  /* ---------- backup figures: Financial Modeling Prep (free key, 250 calls a day, full fiscal years) ---------- */
+  async function fmpGet(path, t, key) {
+    var r = await fetch("https://financialmodelingprep.com/stable/" + path + (path.indexOf("?") >= 0 ? "&" : "?") + "symbol=" + encodeURIComponent(t.replace(/-/g, ".")) + "&apikey=" + encodeURIComponent(key));
+    if (r.status === 401 || r.status === 403) throw { code: "fmp_key" };
+    if (r.status === 429) throw { code: "fmp_limit" };
+    if (r.status === 402) throw { code: "fmp_plan" };
+    var body = null;
+    try { body = await r.json(); } catch (e) { throw { code: "source_unreachable" }; }
+    if (body && !Array.isArray(body) && body["Error Message"]) throw { code: /limit/i.test(body["Error Message"]) ? "fmp_limit" : /premium|plan|subscription/i.test(body["Error Message"]) ? "fmp_plan" : "fmp_key" };
+    if (!r.ok) throw { code: "source_unreachable" };
+    return body;
+  }
+  function pick(o) {
+    for (var i = 1; i < arguments.length; i++) { var v = o ? o[arguments[i]] : null; if (ok(v)) return v; }
+    return null;
+  }
+  async function fmp(t, key) {
+    var inc = await fmpGet("income-statement?period=annual&limit=5", t, key);
+    if (!Array.isArray(inc) || !inc.length) throw { code: "not_found" };
+    var bal = await fmpGet("balance-sheet-statement?period=annual&limit=5", t, key);
+    var cf = await fmpGet("cash-flow-statement?period=annual&limit=5", t, key);
+    var prof = null;
+    try { prof = (await fmpGet("profile", t, key))[0] || null; } catch (e) { /* profile is optional */ }
+    if (inc[0].reportedCurrency && inc[0].reportedCurrency !== "USD") throw { code: "not_found" };
+    function byDate(list) { var m = {}; (Array.isArray(list) ? list : []).forEach(function (x) { if (x.date) m[String(x.date).slice(0, 10)] = x; }); return m; }
+    var B = byDate(bal), C = byDate(cf);
+    var ps = inc.filter(function (x) { return x.date; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    if (ps.length < 2) throw { code: "not_found" };
+    var ends = ps.map(function (x) { return String(x.date).slice(0, 10); });
+    function I(f) { return ps.map(function (x, i) { return f(x, B[ends[i]] || {}, C[ends[i]] || {}); }); }
+    var doc = {
+      t: t, n: (prof && prof.companyName) || t, cik: +inc[0].cik || null, sec: String((prof && prof.sector) || "").slice(0, 80), ind: String((prof && prof.industry) || "").slice(0, 80),
+      fy: ends, filed: String(ps[ps.length - 1].filingDate || ps[ps.length - 1].acceptedDate || "").slice(0, 10), ttm: false
+    };
+    function absn(v) { return ok(v) ? Math.abs(v) : null; }
+    doc.rev = I(function (x) { return pick(x, "revenue"); });
+    doc.ni = I(function (x) { return pick(x, "netIncome"); });
+    doc.ebit = I(function (x) { var op = pick(x, "operatingIncome", "ebit"); return op != null ? op : pick(x, "incomeBeforeTax") != null ? pick(x, "incomeBeforeTax") + (pick(x, "interestExpense") || 0) : null; });
+    doc.gp = I(function (x) { return pick(x, "grossProfit"); });
+    doc.da = I(function (x, b, c) { return absn(pick(c, "depreciationAndAmortization") != null ? pick(c, "depreciationAndAmortization") : pick(x, "depreciationAndAmortization")); });
+    doc.capex = I(function (x, b, c) { return absn(pick(c, "capitalExpenditure", "investmentsInPropertyPlantAndEquipment")); });
+    doc.cfo = I(function (x, b, c) { return pick(c, "netCashProvidedByOperatingActivities", "operatingCashFlow"); });
+    doc.sbc = I(function (x, b, c) { return absn(pick(c, "stockBasedCompensation")); });
+    doc.eps = I(function (x) { return pick(x, "epsDiluted", "epsdiluted", "eps"); });
+    doc.sh = I(function (x) { return pick(x, "weightedAverageShsOutDil", "weightedAverageShsOut"); });
+    doc.dps = I(function (x, b, c) { var d = absn(pick(c, "commonDividendsPaid", "netDividendsPaid", "dividendsPaid")), sh = pick(x, "weightedAverageShsOutDil", "weightedAverageShsOut"); return d != null && sh ? d / sh : null; });
+    doc.assets = I(function (x, b) { return pick(b, "totalAssets"); });
+    doc.ca = I(function (x, b) { return pick(b, "totalCurrentAssets"); });
+    doc.cl = I(function (x, b) { return pick(b, "totalCurrentLiabilities"); });
+    doc.eq = I(function (x, b) { return pick(b, "totalStockholdersEquity", "totalEquity"); });
+    doc.ltd = I(function (x, b) { return pick(b, "longTermDebt"); });
+    doc.std = I(function (x, b) { return pick(b, "shortTermDebt"); });
+    doc.cash = I(function (x, b) { return pick(b, "cashAndCashEquivalents"); });
+    doc.ppe = I(function (x, b) { return pick(b, "propertyPlantEquipmentNet"); });
+    doc.gw = I(function (x, b) { return pick(b, "goodwill"); });
+    doc.intang = I(function (x, b) { return pick(b, "intangibleAssets"); });
+    /* figures are as first reported: put older per-share numbers on today's share basis when the share count jumps like a split */
+    var cum = 1, raw = doc.sh.slice();
+    for (var i = ps.length - 2; i >= 0; i--) {
+      if (raw[i] > 0 && raw[i + 1] > 0) { var f = snapSplit(raw[i + 1] / raw[i]); if (f) cum *= f; }
+      if (cum !== 1) {
+        if (ok(doc.sh[i])) doc.sh[i] *= cum;
+        if (ok(doc.eps[i])) doc.eps[i] /= cum;
+        if (ok(doc.dps[i])) doc.dps[i] /= cum;
+      }
+    }
+    return doc;
+  }
 
   SA.isLocal = function () {
     return typeof location !== "undefined" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
