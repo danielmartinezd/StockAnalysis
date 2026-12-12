@@ -6,7 +6,7 @@
 <title>Stock report</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/site.css?v=9">
+<link rel="stylesheet" href="css/site.css?v=10">
 </head>
 <body>
 <div class="wrap">
@@ -67,8 +67,8 @@
   <footer id="foot"></footer>
 </div>
 
-<script src="js/core.js?v=9"></script>
-<script src="js/ui.js?v=9"></script>
+<script src="js/core.js?v=10"></script>
+<script src="js/ui.js?v=10"></script>
 <script>
 (function () {
   "use strict";
@@ -142,7 +142,7 @@
       var box = $("inputs"); box.textContent = ""; $("inputsBox").hidden = !(r.inputs && r.inputs.length);
       (r.inputs || []).forEach(function (inp) {
         var l = el("label", null, inp.label), i = el("input");
-        i.type = "number"; i.step = inp.step; i.id = "in_" + inp.id; i.value = inp.value;
+        i.type = "number"; i.step = inp.step; i.id = "in_" + inp.id; i.value = Math.round(inp.value * 100) / 100;
         i.addEventListener("input", function () { var v = parseFloat(i.value); if (isFinite(v)) params[inp.id] = v; else delete params[inp.id]; render(false); });
         l.appendChild(i); box.appendChild(l);
       });
