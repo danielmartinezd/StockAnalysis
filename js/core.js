@@ -1,6 +1,6 @@
 /* StockAnalysis core: data loading, formatting and the five valuation methods.
    Every method takes a context {co, price, mcap, t10, fin, magic} and returns
-   {state: "good" | "bad" | "na", stamp, summary, kpis, checks, work, table, inputs, notes}. */
+   {state: "good" | "warn" | "bad" | "na", stamp, summary, kpis, checks, work, table, inputs, notes}. */
 (function (root) {
   "use strict";
   var SA = {};
@@ -547,11 +547,12 @@
     var state, stamp, summary, span = gr ? gr.span : 5;
     if (eps <= 0) { state = "bad"; stamp = "No earnings"; summary = "The company lost money in its latest year, so it has no P/E and no PEG. Lynch's ratio only works for profitable, growing companies."; }
     else if (!gr || gr.rate <= 0) { state = "bad"; stamp = "No growth"; summary = "Earnings per share " + (gr ? "shrank " + pct(-gr.rate) + " a year over " + span + " years" : "have no positive starting point to measure growth from") + ". With a P/E of " + num(pe) + " and nothing growing, the PEG ratio fails."; }
-    else if (peg <= 1) { state = "good"; stamp = "Growth at a fair price"; summary = "A P/E of " + num(pe) + " against earnings growth of " + pct(gr.rate) + " a year gives a PEG of " + num(peg, 2) + ". Lynch looked for 1 or less: you pay no more than the growth rate." + (gPct > 30 ? " Growth this fast rarely lasts, so check what drove it." : ""); }
+    else if (peg <= 1 && gPct > 30) { state = "warn"; stamp = "Cheap only if growth lasts"; summary = "A P/E of " + num(pe) + " against earnings growth of " + pct(gr.rate) + " a year gives a PEG of " + num(peg, 2) + ", well under Lynch's mark of 1. But the ratio assumes that growth continues, and growth above 30% a year rarely lasts. If growth fell to 30%, the PEG would be " + num(pe / 30, 2) + "; at 15% it would be " + num(pe / 15, 2) + ". Treat this as neither a clear buy nor a clear pass."; }
+    else if (peg <= 1) { state = "good"; stamp = "Growth at a fair price"; summary = "A P/E of " + num(pe) + " against earnings growth of " + pct(gr.rate) + " a year gives a PEG of " + num(peg, 2) + ". Lynch looked for 1 or less: you pay no more than the growth rate."; }
     else { state = "bad"; stamp = peg <= 2 ? "Fully priced" : "Expensive for its growth"; summary = "A P/E of " + num(pe) + " against earnings growth of " + pct(gr.rate) + " a year gives a PEG of " + num(peg, 2) + (peg <= 2 ? ". That is above Lynch's mark of 1, so the growth is already in the price." : ". Lynch treated 2 or more as paying far too much for the growth on offer."); }
     return {
       state: state, stamp: stamp, summary: summary, checks: checks,
-      kpis: [{ label: "PEG ratio", value: num(peg, 2), tone: peg == null ? "" : peg <= 1 ? "good" : "bad" }, { label: "P/E", value: num(pe) }, { label: "Growth, " + span + " yrs", value: gr ? pct(gr.rate) : "n/a" }],
+      kpis: [{ label: "PEG ratio", value: num(peg, 2), tone: peg == null ? "" : state === "warn" ? "warn" : peg <= 1 ? "good" : "bad" }, { label: "P/E", value: num(pe) }, { label: "Growth, " + span + " yrs", value: gr ? pct(gr.rate) : "n/a" }],
       work: [pad("Price today", money(ctx.price)), pad("/ Earnings per share", money(eps)), pad("= P/E", num(pe)), "", pad("EPS " + span + " years earlier", money(co.v("eps", span))), pad("Growth a year", gr ? pct(gr.rate) : "n/a"), pad("P/E / growth = PEG", num(peg, 2)), "", pad("Dividend yield", pct(yPct / 100)), pad("(Growth + yield) / P/E", num(lyn, 2))].join("\n"),
       notes: [
         ["PEG ratio", "In One Up on Wall Street, Peter Lynch wrote that the P/E of a fairly priced company equals its growth rate. A P/E of half the growth rate is very attractive; a P/E of twice the growth rate is very negative."],

@@ -1,7 +1,7 @@
 /* Layout idea: a ledger sheet. Paper background, ruled sheets, mono figures, a rubber-stamp verdict. */
-:root{--paper:#e9eee6;--sheet:#f7f9f4;--ink:#16241d;--muted:#5a6a60;--rule:#c3cdc2;--accent:#1d4f3c;--good:#1f6b43;--good-bg:#dcebdf;--bad:#a3322a;--bad-bg:#f3dedb;--na:#5a6a60;--na-bg:#e1e6de;
+:root{--paper:#e9eee6;--sheet:#f7f9f4;--ink:#16241d;--muted:#5a6a60;--rule:#c3cdc2;--accent:#1d4f3c;--good:#1f6b43;--good-bg:#dcebdf;--bad:#a3322a;--bad-bg:#f3dedb;--na:#5a6a60;--na-bg:#e1e6de;--warn:#8a5a00;--warn-bg:#f6e7c2;
 --display:"Bodoni Moda",Didot,"Times New Roman",serif;--body:"Instrument Sans","Helvetica Neue",Arial,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#0f1713;--sheet:#17211c;--ink:#e4ece5;--muted:#93a399;--rule:#30403a;--accent:#8fd0ad;--good:#6fcf97;--good-bg:#173524;--bad:#ee8a80;--bad-bg:#3c1d1a;--na:#93a399;--na-bg:#222d27}}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#0f1713;--sheet:#17211c;--ink:#e4ece5;--muted:#93a399;--rule:#30403a;--accent:#8fd0ad;--good:#6fcf97;--good-bg:#173524;--bad:#ee8a80;--bad-bg:#3c1d1a;--na:#93a399;--na-bg:#222d27;--warn:#e6b84f;--warn-bg:#3a2f12}}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--paper);color:var(--ink);font:400 15px/1.5 var(--body)}
@@ -64,12 +64,13 @@ button,input{font:inherit;color:inherit}
 /* method cards */
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
 .card{display:flex;flex-direction:column;gap:12px;border-top:5px solid var(--na)}
-.card.good{border-top-color:var(--good)}.card.bad{border-top-color:var(--bad)}
+.card.good{border-top-color:var(--good)}.card.bad{border-top-color:var(--bad)}.card.warn{border-top-color:var(--warn)}
 .card h3{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .card h3 small{font:500 12px var(--body);color:var(--muted)}
 .pill{align-self:flex-start;padding:4px 12px;border-radius:3px;font:700 12px/1.4 var(--body);letter-spacing:.08em;text-transform:uppercase;background:var(--na-bg);color:var(--na)}
 .good .pill,.pill.good{background:var(--good-bg);color:var(--good)}
 .bad .pill,.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.warn .pill,.pill.warn{background:var(--warn-bg);color:var(--warn)}
 .card p{font-size:14px;flex:1}
 .card .more{font-weight:600;font-size:14px}
 
@@ -77,9 +78,9 @@ button,input{font:inherit;color:inherit}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border-top:1px solid var(--rule);padding-top:12px}
 .kpis div{display:flex;flex-direction:column;gap:4px;min-width:0}
 .kpis .num{font-size:17px;font-weight:600;overflow-wrap:anywhere}
-.kpis .good{color:var(--good)}.kpis .bad{color:var(--bad)}
+.kpis .good{color:var(--good)}.kpis .bad{color:var(--bad)}.kpis .warn{color:var(--warn)}
 .stamp{align-self:flex-start;transform:rotate(-2.5deg);border:3px double currentColor;border-radius:6px;padding:8px 16px;font:700 22px/1.15 var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--na)}
-.stamp.good{color:var(--good)}.stamp.bad{color:var(--bad)}
+.stamp.good{color:var(--good)}.stamp.bad{color:var(--bad)}.stamp.warn{color:var(--warn)}
 .verdict{display:flex;flex-direction:column;gap:16px}
 .verdict>p{max-width:62ch}
 .bars{display:flex;flex-direction:column;gap:10px}

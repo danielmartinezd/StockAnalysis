@@ -6,7 +6,7 @@
 <title>Stock analysis</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/site.css?v=12">
+<link rel="stylesheet" href="css/site.css?v=13">
 </head>
 <body>
 <div class="wrap">
@@ -57,8 +57,8 @@
   <footer id="foot"></footer>
 </div>
 
-<script src="js/core.js?v=12"></script>
-<script src="js/ui.js?v=12"></script>
+<script src="js/core.js?v=13"></script>
+<script src="js/ui.js?v=13"></script>
 <script>
 (function () {
   "use strict";
@@ -95,21 +95,21 @@
     UI.banner($("banner"), ctx);
 
     var cards = $("cards"); cards.textContent = "";
-    var good = 0, judged = 0;
+    var good = 0, judged = 0, caution = 0;
     list.forEach(function (m) {
       var r;
       try { r = m.run(ctx); } catch (e) { r = { state: "na", stamp: "Could not run", summary: "This method hit an error on this company's figures.", kpis: [] }; }
-      if (r.state !== "na") { judged++; if (r.state === "good") good++; }
+      if (r.state !== "na") { judged++; if (r.state === "good") good++; if (r.state === "warn") caution++; }
       var card = el("article", "sheet card " + r.state);
       var h = el("h3", null, m.title); h.appendChild(el("small", null, m.blurb)); card.appendChild(h);
-      card.appendChild(el("span", "pill", (r.state === "good" ? "Good opportunity" : r.state === "bad" ? "Not worth it" : "No verdict") + " · " + r.stamp));
+      card.appendChild(el("span", "pill", (r.state === "good" ? "Good opportunity" : r.state === "warn" ? "Caution" : r.state === "bad" ? "Not worth it" : "No verdict") + " · " + r.stamp));
       card.appendChild(el("p", null, r.summary));
       if (r.kpis && r.kpis.length) card.appendChild(UI.kpis(r.kpis));
       var a = el("a", "more", "Open full report →"); a.href = UI.reportUrl(m.id, ctx.t, override); card.appendChild(a);
       cards.appendChild(card);
     });
     $("tally").textContent = !list.length ? "Pick at least one method." :
-      judged ? good + " of " + judged + " method" + (judged === 1 ? "" : "s") + " call" + (good === 1 ? "s" : "") + " it a good opportunity" : "No method could reach a verdict";
+      judged ? good + " of " + judged + " method" + (judged === 1 ? "" : "s") + " call" + (good === 1 ? "s" : "") + " it a good opportunity" + (caution ? ", " + caution + " say" + (caution === 1 ? "s" : "") + " caution" : "") : "No method could reach a verdict";
   }
 
   async function analyse(q, pushUrl) {

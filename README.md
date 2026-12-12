@@ -1,6 +1,6 @@
 # StockAnalysis
 
-Enter a US-listed stock, pick one valuation method or all of them, and get a plain verdict from each: green for a good opportunity, red for not worth it, with a short paragraph saying why. Each verdict opens a full report with the tests, the working and ten years of figures.
+Enter a US-listed stock, pick one valuation method or all of them, and get a plain verdict from each: green for a good opportunity, red for not worth it, yellow where the numbers look good but rest on something unlikely to last, with a short paragraph saying why. Each verdict opens a full report with the tests, the working and ten years of figures.
 
 Live site: https://danielmartinezd.github.io/StockAnalysis/
 
