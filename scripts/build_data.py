@@ -17,6 +17,7 @@ Output, under data/:
 Run: python3 scripts/build_data.py [--facts-zip PATH] [--out DIR]
 """
 import argparse
+import concurrent.futures
 import datetime as dt
 import json
 import os
@@ -312,23 +313,23 @@ def fetch_prices(refresh=True):
         out[t] = [price, mcap, (r.get("sector") or "").strip(), (r.get("industry") or "").strip(), ""]
         raw[t] = r["symbol"].strip()
     if refresh:
-        syms, fails = sorted(raw.values()), 0
-        for i in range(0, len(syms), 50):
+        # the quote endpoint answers for about 20 symbols a call, so ask in batches of 20, four at a time
+        syms = sorted(raw.values())
+        batches = [syms[i:i + 20] for i in range(0, len(syms), 20)]
+
+        def one(batch):
             try:
-                got = fresh_quotes(syms[i:i + 50])
-            except Exception as e:  # noqa: BLE001
-                fails += 1
-                if fails >= 8:
-                    log("quote refresh stopped after repeated failures:", e)
-                    break
-                continue
-            for t, (price, day) in got.items():
-                row = out.get(t)
-                if row:
-                    if row[0] > 0:
-                        row[1] = row[1] * price / row[0]   # keep market value in step with the price
-                    row[0], row[4] = price, day
-            time.sleep(0.15)
+                return fresh_quotes(batch)
+            except Exception:  # noqa: BLE001
+                return {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            for got in pool.map(one, batches):
+                for t, (price, day) in got.items():
+                    row = out.get(t)
+                    if row:
+                        if row[0] > 0:
+                            row[1] = row[1] * price / row[0]   # keep market value in step with the price
+                        row[0], row[4] = price, day
         log("prices refreshed:", sum(1 for v in out.values() if v[4]), "of", len(out))
     return out
 
