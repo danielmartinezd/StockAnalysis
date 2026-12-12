@@ -55,13 +55,16 @@ git push
 
 Other options: `--stage market` rebuilds only prices and ranks, `--stage fundamentals` only the filings, `--facts-zip PATH` reuses a `companyfacts.zip` you already downloaded.
 
-## Run the site locally
+## Live mode on your computer
 
 ```bash
-python3 -m http.server 8000
+export SEC_USER_AGENT="Your Name you@example.com"
+python3 scripts/serve.py
 ```
 
-Then open http://localhost:8000. Opening `index.html` straight from disk does not work, because the page loads its data files over HTTP.
+Then open http://localhost:8000. In live mode every click on Analyse fetches that company's filings from the SEC and the latest Nasdaq quote at that moment, so nothing is stale and no data needs to be built first. Greenblatt ranks still come from `data/magic.json`, because a rank needs every company at once.
+
+`python3 -m http.server 8000` also serves the site, but from the stored files only. Opening `index.html` straight from disk does not work, because the page loads its data over HTTP.
 
 ## Limits
 

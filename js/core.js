@@ -78,16 +78,26 @@
   SA.load = async function (ticker, priceOverride) {
     var t = SA.normTicker(ticker);
     if (!t) throw { code: "not_found" };
-    var doc;
-    try { doc = await getJSON("data/f/" + t + ".json"); }
-    catch (e) {
-      var built = true;
-      try { built = (await getJSON("data/status.json")).companies > 0; } catch (e2) { built = false; }
-      throw { code: built ? "not_found" : "no_data" };
+    var doc = null, live = null, prices = null, magic = null;
+    /* Live mode: when the site is served by scripts/serve.py on this computer, fetch fresh data on every click. */
+    if (SA.isLocal()) {
+      try {
+        var r = await fetch("api/company?t=" + encodeURIComponent(t), { cache: "no-store" });
+        if (r.status === 404 && (r.headers.get("content-type") || "").indexOf("json") >= 0) throw { code: "not_found" };
+        if (r.ok) { live = await r.json(); doc = live.doc; prices = { asOf: live.fetched, t10: live.t10, t10Date: live.t10Date, p: {} }; if (live.price) prices.p[t] = live.price; }
+        else if (r.status === 502) throw { code: "source_unreachable" };
+      } catch (e) { if (e && e.code) throw e; /* plain file server: fall back to the stored files */ }
+    }
+    if (!doc) {
+      try { doc = await getJSON("data/f/" + t + ".json"); }
+      catch (e) {
+        var built = true;
+        try { built = (await getJSON("data/status.json")).companies > 0; } catch (e2) { built = false; }
+        throw { code: built ? "not_found" : "no_data" };
+      }
+      try { prices = await getJSON("data/prices.json"); } catch (e) { /* prices are optional */ }
     }
     var co = new Company(doc), notes = [];
-    var prices = null, magic = null;
-    try { prices = await getJSON("data/prices.json"); } catch (e) { /* prices are optional */ }
     try { magic = await getJSON("data/magic.json"); } catch (e) { /* ranks are optional */ }
     var row = prices && prices.p ? prices.p[t] : null;
     var listedPrice = row ? row[0] : null, listedCap = row ? row[1] : null;
@@ -114,10 +124,14 @@
       co: co, t: t, price: price, listedPrice: listedPrice, priceIsOverride: price !== listedPrice,
       mcap: price && sh ? price * sh : null,
       t10: prices && ok(prices.t10) ? prices.t10 / 100 : null, t10Date: prices ? prices.t10Date : null,
-      asOf: prices ? prices.asOf : null, fin: fin, notes: notes,
+      asOf: prices ? prices.asOf : null, live: !!live, fin: fin, notes: notes,
       magic: magic && magic.r && magic.r[t] ? { ey: magic.r[t][0], roc: magic.r[t][1], rank: magic.r[t][2], n: magic.n, asOf: magic.asOf } : null,
       magicLoaded: !!magic
     };
+  };
+
+  SA.isLocal = function () {
+    return typeof location !== "undefined" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   };
 
   SA.search = async function (q) {

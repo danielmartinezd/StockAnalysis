@@ -101,11 +101,12 @@
       var ctx = await SA.load(q, isFinite(p) ? p : null);
       $("ticker").value = ctx.t;
       render(ctx);
-      setStatus(ctx.priceIsOverride ? "Using your price of " + SA.fmt.money(ctx.price) + "." : ctx.price ? "Using the last market price on file" + (ctx.asOf ? ", from " + ctx.asOf : "") + "." : "No market price on file for this share. Type one in the price box and analyse again.", !ctx.price);
+      setStatus(ctx.priceIsOverride ? "Using your price of " + SA.fmt.money(ctx.price) + "." : ctx.live && ctx.price ? "Live: filings from the SEC and the Nasdaq quote fetched just now (" + ctx.asOf + ")." : ctx.price ? "Using the last market price on file" + (ctx.asOf ? ", from " + ctx.asOf : "") + "." : "No market price on file for this share. Type one in the price box and analyse again.", !ctx.price);
       if (pushUrl) try { history.replaceState(null, "", "?t=" + encodeURIComponent(ctx.t)); } catch (e) { /* file:// */ }
     } catch (e) {
       current = null; $("company").hidden = true; $("cards").textContent = "";
-      if (e && e.code === "no_data") { setStatus("No company filings are loaded yet. Run scripts/build_data.py on your computer and push the data folder (see the README).", true); }
+      if (e && e.code === "source_unreachable") { setStatus("The SEC could not be reached just now. Check your connection and that SEC_USER_AGENT is set, then try again.", true); }
+      else if (e && e.code === "no_data") { setStatus("No company filings are loaded yet. Run scripts/build_data.py on your computer and push the data folder (see the README).", true); }
       else {
         var hits = [];
         try { hits = await SA.search(q); } catch (e2) { /* no index */ }
