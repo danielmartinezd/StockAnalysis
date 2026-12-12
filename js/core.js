@@ -588,10 +588,12 @@
     var summary = "Earnings of " + money(eps) + " a share growing " + pct(g) + " a year reach " + money(epsF) + " in ten years. At a P/E of " + num(pe) + " that is a share price of " + money(priceF) + ", a return of " + pct(cagr) + " a year from today's " + money(ctx.price) + ". " +
       (good ? "That beats the " + pct(req, 0) + " a year the method asks for; discounted at that rate the share is worth " + money(iv) + " today." : "The method asks for " + pct(req, 0) + " a year; to earn that, the share would have to cost " + money(iv) + " or less today.");
     if (peAvg == null && !ok(p.pe)) summary += " No ten-year price history is on file for this share, so today's P/E stands in for the average. Set the P/E yourself in the report.";
-    if (pe > 40 || g > 0.25) summary += " A P/E above 40 or growth above 25% rarely lasts ten years, and Garcia himself warns that the table works badly for such companies.";
+    /* Garcia says the table works badly for companies far from steady; give no verdict there instead of a misleading green */
+    var extreme = pe > 40 || g > 0.25;
+    if (extreme) summary += " This rests on " + (g > 0.25 ? "growth above 25% a year" : "a P/E above 40") + " lasting ten years, which rarely happens. Garcia himself says the table works badly for such companies, so no verdict is given. Lower the assumption in the report to see a cautious case.";
     var gs = [g - 0.03, g, g + 0.03], ps = [pe * 0.75, pe, pe * 1.25];
     return {
-      state: good ? "good" : "bad", stamp: good ? "Beats the target return" : "Return below target", summary: summary, inputs: inputs, checks: checks,
+      state: extreme ? "na" : good ? "good" : "bad", stamp: extreme ? "Outside the method's range" : good ? "Beats the target return" : "Return below target", summary: summary, inputs: inputs, checks: checks,
       bars: [["Price today", ctx.price, ""], ["Intrinsic value", iv, "iv"]],
       kpis: [{ label: "Expected return a year", value: pct(cagr), tone: good ? "good" : "bad" }, { label: "Intrinsic value", value: money(iv) }, { label: "Margin of safety", value: mos == null ? "n/a" : pct(mos, 0), tone: mos >= 0 ? "good" : "bad" }],
       work: [pad("Earnings per share today", money(eps)), pad("x (1 + " + pct(g) + ") ^ 10", money(epsF)), pad("x P/E of " + num(pe), money(priceF) + "  (price in 10 years)"), "", pad("Price today", money(ctx.price)), pad("Return a year", pct(cagr)), "", pad("Price in 10 years", money(priceF)), pad("/ (1 + " + pct(req, 0) + ") ^ 10", money(iv) + "  (intrinsic value)"), pad("Margin of safety", mos == null ? "n/a" : pct(mos, 0))].join("\n"),
