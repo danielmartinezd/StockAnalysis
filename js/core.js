@@ -202,7 +202,11 @@
     doc.capex = col(function (p) { return ok(p.capex) ? Math.abs(p.capex) : null; });
     doc.cfo = col(function (p) { return n0(p.cfo); });
     doc.eps = col(function (p) { return ok(p.eps_diluted) ? p.eps_diluted : n0(p.eps_basic); });
-    doc.sh = col(function (p) { return n0(p.shares_diluted) || n0(p.shares_basic) || n0(p.shares_outstanding); });
+    /* trailing periods carry no weighted share count, so derive it from net income and EPS (both split-adjusted) */
+    doc.sh = col(function (p, i) {
+      var e = doc.eps[i], implied = ok(p.net_income) && ok(e) && Math.abs(e) >= 0.01 && p.net_income / e > 0 ? Math.round(p.net_income / e) : null;
+      return n0(p.shares_diluted) || implied || n0(p.shares_basic) || n0(p.shares_outstanding);
+    });
     doc.dps = col(function (p, i) { return ok(p.dps) ? p.dps : ok(p.dividends_paid) && doc.sh[i] ? Math.abs(p.dividends_paid) / doc.sh[i] : null; });
     doc.assets = col(function (p) { return n0(p.total_assets); });
     doc.ca = col(function (p) { return n0(p.current_assets); });

@@ -101,7 +101,7 @@
       var ctx = await SA.load(q, isFinite(p) ? p : null);
       $("ticker").value = ctx.t;
       render(ctx);
-      setStatus(ctx.priceIsOverride ? "Using your price of " + SA.fmt.money(ctx.price) + "." : ctx.liveSource === "local" && ctx.price ? "Live: filings from the SEC and the Nasdaq quote fetched just now (" + ctx.asOf + ")." : ctx.liveSource === "quotelinks" && ctx.price ? "Filings fetched just now" + (ctx.co.filed ? " (latest annual report filed " + ctx.co.filed + ")" : "") + ". Price is the last one on file, from " + (ctx.asOf || "an unknown date") + "." : ctx.price ? "Using the last market price on file" + (ctx.asOf ? ", from " + ctx.asOf : "") + "." : "No market price on file for this share. Type one in the price box and analyse again.", !ctx.price);
+      setStatus(ctx.priceIsOverride ? "Using your price of " + SA.fmt.money(ctx.price) + "." : ctx.liveSource === "local" && ctx.price ? "Live: filings from the SEC and the Nasdaq quote fetched just now (" + ctx.asOf + ")." : ctx.liveSource === "quotelinks" && ctx.price ? "Filings fetched just now" + (ctx.co.filed ? " (latest report filed " + ctx.co.filed + ")" : "") + ". Price is the last one on file, from " + (ctx.asOf || "an unknown date") + "." : ctx.price ? "Using the last market price on file" + (ctx.asOf ? ", from " + ctx.asOf : "") + "." : "No market price on file for this share. Type one in the price box and analyse again.", !ctx.price);
       if (pushUrl) try { history.replaceState(null, "", "?t=" + encodeURIComponent(ctx.t)); } catch (e) { /* file:// */ }
     } catch (e) {
       current = null; $("company").hidden = true; $("cards").textContent = "";
