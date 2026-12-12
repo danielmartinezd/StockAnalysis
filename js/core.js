@@ -311,7 +311,7 @@
     var ind = prof && prof.industry ? prof.industry : {}, sic = +ind.sic || 0;
     var doc = {
       t: t, n: fin.name || t, cik: fin.cik, ind: String(ind.title || "").slice(0, 80),
-      sec: sic >= 4900 && sic <= 4999 ? "Utilities" : String(ind.division_title || "").slice(0, 80),
+      sec: sic >= 4900 && sic <= 4999 && !(sic >= 4950 && sic <= 4959) ? "Utilities" : String(ind.division_title || "").slice(0, 80),
       fy: ps.map(function (p) { return String(p.end).slice(0, 10); }),
       filed: String(ps[ps.length - 1].filed || "").slice(0, 10), ttm: ttm
     };
