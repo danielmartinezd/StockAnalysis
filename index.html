@@ -6,7 +6,7 @@
 <title>Stock analysis</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/site.css?v=15">
+<link rel="stylesheet" href="css/site.css?v=16">
 </head>
 <body>
 <div class="wrap">
@@ -22,6 +22,7 @@
       <input id="price" type="number" step="any" min="0" aria-label="Share price, optional" placeholder="Price (optional)">
       <button class="btn" id="go" type="submit">Analyse</button>
     </div>
+    <div class="pickrow"><label for="pick">Or pick one of your companies</label><select id="pick"><option value="">Choose a company…</option></select></div>
     <div class="chips" id="chips" role="group" aria-label="Methods to run"></div>
   </form>
   <p class="status" id="status">Enter a US-listed company. Leave the price empty to use the last market price on file.</p>
@@ -57,8 +58,8 @@
   <footer id="foot"></footer>
 </div>
 
-<script src="js/core.js?v=15"></script>
-<script src="js/ui.js?v=15"></script>
+<script src="js/core.js?v=16"></script>
+<script src="js/ui.js?v=16"></script>
 <script>
 (function () {
   "use strict";
@@ -171,13 +172,26 @@
   UI.footer($("foot"));
   var t = new URLSearchParams(location.search).get("t");
   if (t) { $("ticker").value = SA.normTicker(t); analyse(t, false); }
-  else {
-    ["KO", "AAPL", "MSFT", "JNJ", "WMT"].forEach(function (x) {
-      var b = el("button", null, "Try " + x); b.type = "button";
-      b.addEventListener("click", function () { $("ticker").value = x; analyse(x, true); });
-      $("suggest").appendChild(b);
-    });
-  }
+  var LIST = [
+    ["Coca-Cola", "KO"], ["Visa", "V"], ["Mastercard", "MA"], ["Apple", "AAPL"], ["Airbnb", "ABNB"], ["Adobe", "ADBE"],
+    ["Advanced Micro Devices", "AMD"], ["Amazon", "AMZN"], ["Anthropic", "ANT"], ["ASML", "ASML"], ["Boeing", "BA"],
+    ["Alibaba", "BABA"], ["Cerebras Systems", "CBRS"], ["Disney", "DIS"], ["DraftKings", "DKNG"], ["Ford", "F"],
+    ["Gilead Sciences", "GILD"], ["Alphabet (Google)", "GOOG"], ["Intel", "INTC"], ["Eli Lilly", "LLY"], ["Meta Platforms", "META"],
+    ["Microsoft", "MSFT"], ["Micron Technology", "MU"], ["Nestle (ADR)", "NSRGY"], ["Netflix", "NFLX"], ["Nvidia", "NVDA"], ["Oracle", "ORCL"],
+    ["Palantir", "PLTR"], ["PayPal", "PYPL"], ["Roblox", "RBLX"], ["Sandisk", "SNDK"], ["Snowflake", "SNOW"],
+    ["Virgin Galactic", "SPCE"], ["SpaceX", "SPCX"], ["Takeda Pharmaceutical", "TAK"], ["Tesla", "TSLA"], ["Toyota", "TM"],
+    ["TSMC", "TSM"], ["Unity Software", "U"], ["Uber", "UBER"], ["Cameco", "CCJ"], ["CoreWeave", "CRWV"], ["Teradyne", "TER"]
+  ];
+  LIST.sort(function (a, b) { return a[0].localeCompare(b[0]); });
+  var pick = $("pick");
+  LIST.forEach(function (x) {
+    var o = el("option", null, x[0] + " (" + x[1] + ")"); o.value = x[1]; pick.appendChild(o);
+  });
+  pick.addEventListener("change", function () {
+    if (!pick.value) return;
+    $("ticker").value = pick.value; analyse(pick.value, true);
+  });
+  if (t) { pick.value = SA.normTicker(t); if (pick.value !== SA.normTicker(t)) pick.value = ""; }
 })();
 </script>
 </body>
