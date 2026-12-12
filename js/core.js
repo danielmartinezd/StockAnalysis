@@ -43,7 +43,7 @@
   SA.fmt = { money: money, big: big, pct: pct, num: num };
 
   /* ---------- data ---------- */
-  var COLS = ["rev", "ni", "ebit", "gp", "da", "capex", "cfo", "eps", "dps", "sh", "assets", "ca", "cl", "eq", "ltd", "std", "cash", "ppe"];
+  var COLS = ["rev", "ni", "ebit", "gp", "da", "capex", "cfo", "eps", "dps", "sh", "assets", "ca", "cl", "eq", "ltd", "std", "cash", "ppe", "gw", "intang"];
 
   function Company(doc) {
     this.t = doc.t; this.name = doc.n; this.cik = doc.cik; this.sector = doc.sec || ""; this.industry = doc.ind || "";
@@ -142,7 +142,7 @@
       co: co, t: t, price: price, listedPrice: listedPrice, priceIsOverride: price !== listedPrice,
       sh: shNow || null, mcap: price && shNow ? price * shNow : null,
       t10: prices && ok(prices.t10) ? prices.t10 / 100 : null, t10Date: prices ? prices.t10Date : null,
-      stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
+      priceOld: !!(row && row[2] === 0) && price === listedPrice, stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
       magic: magic && magic.r && magic.r[t] ? { ey: magic.r[t][0], roc: magic.r[t][1], rank: magic.r[t][2], n: magic.n, asOf: magic.asOf } : null,
       magicLoaded: !!magic
     };
@@ -222,6 +222,8 @@
     doc.std = col(function () { return null; });
     doc.cash = col(function (p) { return n0(p.cash); });
     doc.ppe = col(function (p) { return n0(p.ppe_net); });
+    doc.gw = col(function (p) { return n0(p.goodwill); });
+    doc.intang = col(function (p) { return n0(p.intangibles); });
     return doc;
   }
 
@@ -374,7 +376,9 @@
     var cr = ca != null && cl > 0 ? ca / cl : null, nca = ca != null && cl != null ? ca - cl : null;
     var e3 = avg(co.tail("eps", 3)), first3 = span >= 8 ? avg(e10.slice(0, 3)) : null, last3 = span >= 8 ? avg(e10.slice(-3)) : null;
     var growth = first3 > 0 && last3 != null ? last3 / first3 - 1 : null;
-    var pe3 = e3 > 0 ? ctx.price / e3 : null, bvps = eq != null ? eq / sh : null, pb = bvps > 0 ? ctx.price / bvps : null;
+    /* Graham's book value leaves out goodwill and other intangibles */
+    var tangible = eq != null ? eq - (co.v("gw") || 0) - (co.v("intang") || 0) : null;
+    var bvps = tangible != null ? tangible / sh : null, pb = bvps > 0 ? ctx.price / bvps : null;
     var pe = eps > 0 ? ctx.price / eps : null, product = pe != null && pb != null ? pe * pb : null;
     var gnum = eps > 0 && bvps > 0 ? Math.sqrt(22.5 * eps * bvps) : null;
     var checks = [
@@ -382,7 +386,7 @@
       check("Strong finances: current ratio of 2 or more", "Current assets divided by current liabilities", cr, cr >= 2, num(cr, 2)),
       check("Long-term debt no larger than working capital", "Working capital of " + big(nca), nca, ltd <= nca, big(ltd)),
       check("Price no more than 15 times earnings", "Earnings per share of " + money(eps), pe, pe <= 15, num(pe) + "x"),
-      check("P/E times price-to-book of 22.5 or less", "P/E " + num(pe) + " times P/B " + num(pb, 2), product, product <= 22.5, num(product)),
+      check("P/E times price-to-tangible-book of 22.5 or less", "P/E " + num(pe) + " times P/B " + num(pb, 2), product, product <= 22.5, num(product)),
       record("No loss in the last " + span + " years", "Graham asked for 10 years of positive earnings", epsKnown.length >= 5 ? lossYears : null, lossYears === 0, lossYears + " loss yrs"),
       record("Dividend paid in every one of " + span + " years", "Graham asked for 20 years; filings here go back about 10", divKnown.length >= 5 ? paidYears : null, paidYears >= span, paidYears + " of " + span),
       record("Earnings per share up a third in 10 years", "Three-year average at the end against the start", growth, growth >= 1 / 3, pct(growth, 0))
@@ -392,15 +396,15 @@
     if (eps <= 0) { state = "bad"; stamp = "Does not pass"; summary = "The company lost money in its latest year, so it fails Graham's earnings tests and has no Graham number."; }
     else if (priceOk && others <= 1) { state = "good"; stamp = "Defensive buy"; summary = "It passes " + q.passed + " of " + q.counted + " of Graham's current tests, and at " + money(ctx.price) + " it trades below its Graham number of " + money(gnum) + "."; }
     else if (priceOk) { state = "bad"; stamp = "Cheap, not defensive"; summary = "The price of " + money(ctx.price) + " is under the Graham number of " + money(gnum) + ", but it passes only " + q.passed + " of " + q.counted + " tests. Graham wanted size, strong finances and a long record as well as a low price."; }
-    else { state = "bad"; stamp = "Too expensive"; summary = "It passes " + q.passed + " of " + q.counted + " tests. " + (gnum ? "At " + money(ctx.price) + " it trades above its Graham number of " + money(gnum) + ", the most a defensive investor should pay." : "Book value is negative, so no Graham number can be worked out and the price test fails."); }
+    else { state = "bad"; stamp = "Too expensive"; summary = "It passes " + q.passed + " of " + q.counted + " tests. " + (gnum ? "At " + money(ctx.price) + " it trades above its Graham number of " + money(gnum) + ", the most a defensive investor should pay." : "Tangible book value is negative (goodwill and intangibles exceed equity), so no Graham number can be worked out and the price test fails."); }
     return {
       state: state, stamp: stamp, summary: summary, checks: checks,
       bars: gnum ? [["Price today", ctx.price, ""], ["Graham number", gnum, "iv"]] : null,
-      kpis: [{ label: "Graham number", value: money(gnum) }, { label: "P/E times P/B", value: num(product), tone: product == null ? "" : product <= 22.5 ? "good" : "bad" }, { label: "Tests passed", value: q.passed + " of " + q.counted }],
-      work: [pad("Earnings per share", money(eps)), pad("Book value per share", money(bvps)), pad("22.5 x EPS x book value", num(22.5 * eps * (bvps || 0), 1)), pad("Square root = Graham number", money(gnum)), "", pad("Price today", money(ctx.price))].join("\n"),
+      kpis: [{ label: "Graham number", value: money(gnum) }, { label: "P/E x tangible P/B", value: num(product), tone: product == null ? "" : product <= 22.5 ? "good" : "bad" }, { label: "Tests passed", value: q.passed + " of " + q.counted }],
+      work: [pad("Earnings per share", money(eps)), pad("Equity", big(eq)), pad("- Goodwill and intangibles", big((co.v("gw") || 0) + (co.v("intang") || 0))), pad("= Tangible book value", big(tangible)), pad("Tangible book per share", money(bvps)), pad("22.5 x EPS x tangible book", num(22.5 * eps * (bvps || 0), 1)), pad("Square root = Graham number", money(gnum)), "", pad("Price today", money(ctx.price))].join("\n"),
       notes: [
         ["The defensive investor", "In chapter 14 of The Intelligent Investor, Benjamin Graham set seven tests for investors who want safety with little effort: adequate size, strong financial condition, earnings stability, a dividend record, earnings growth, a moderate price-to-earnings ratio and a moderate price-to-book ratio."],
-        ["Graham number", "Graham allowed a P/E of up to 15 and a price-to-book of up to 1.5, or any mix whose product stays under 22.5. The square root of 22.5 times earnings per share times book value per share is the highest price that meets it."],
+        ["Graham number", "Graham allowed a P/E of up to 15 and a price-to-book of up to 1.5, or any mix whose product stays under 22.5. The square root of 22.5 times earnings per share times book value per share is the highest price that meets it. Book value here is tangible: equity less goodwill and other intangible assets, as Graham counted it. Where the data lacks an intangibles figure, only goodwill is taken off."],
         ["Adjustments", "The size test is scaled from his $100 million to about $2 billion for inflation. The verdict here rests on today's figures: size, financial strength and the two price tests. His three long-record tests (ten years without a loss, an unbroken dividend, earnings growth over a decade) are shown as track record and not counted. Most modern companies fail the price-to-book test because buybacks and intangible assets shrink book value."]
       ]
     };

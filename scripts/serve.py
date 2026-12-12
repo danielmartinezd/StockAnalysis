@@ -62,12 +62,20 @@ def company(ticker):
     if not co:
         return 404, {"error": "not_found"}
     try:
-        prices = cached("prices", 60, bd.fetch_prices)
+        prices = cached("prices", 3600, lambda: bd.fetch_prices(refresh=False))
     except Exception as e:  # noqa: BLE001
-        bd.log("quote fetch failed:", e)
+        bd.log("price list fetch failed:", e)
         prices = {}
     t10, t10_date = cached("t10", 3600, bd.fetch_treasury10)
     pr = prices.get(t)
+    if pr:
+        # the list supplies market value and sector; the latest trade comes from the quote endpoint
+        try:
+            q = cached(("quote", t), 30, lambda: bd.fresh_quotes([t.replace("-", "/")])).get(t)
+            if q:
+                pr = [q[0], pr[1] * q[0] / pr[0], pr[2], pr[3], q[1]]
+        except Exception as e:  # noqa: BLE001
+            bd.log("quote fetch failed:", e)
     doc = {"t": t, "n": name, "cik": cik, "sec": pr[2] if pr else "", "ind": pr[3] if pr else ""}
     doc.update(co)
     return 200, {"doc": doc, "price": [pr[0], round(pr[1])] if pr else None, "t10": t10, "t10Date": t10_date,

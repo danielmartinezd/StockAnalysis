@@ -42,7 +42,7 @@
     var line = "Annual figures are fetched when you click, from the Quotelinks SEC Fundamentals API, which is rebuilt nightly from SEC EDGAR filings.";
     try {
       var s = await SA.getJSON("data/status.json");
-      line += " Prices come from the Nasdaq screener, last refreshed " + (s.pricesAsOf || "unknown") + ".";
+      line += " Prices are Nasdaq closing prices for " + (s.pricesAsOf || "an unknown date") + ", refreshed every weekday evening.";
     } catch (e) { line += " No prices are on file yet."; }
     node.appendChild(el("span", null, line));
     node.appendChild(el("span", null, "Verdicts use the last twelve months reported, up to the latest quarter. For personal use. This is a calculator, not investment advice."));

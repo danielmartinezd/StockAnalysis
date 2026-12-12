@@ -6,7 +6,7 @@
 <title>Stock analysis</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/site.css?v=5">
+<link rel="stylesheet" href="css/site.css?v=6">
 </head>
 <body>
 <div class="wrap">
@@ -38,8 +38,8 @@
   <footer id="foot"></footer>
 </div>
 
-<script src="js/core.js?v=5"></script>
-<script src="js/ui.js?v=5"></script>
+<script src="js/core.js?v=6"></script>
+<script src="js/ui.js?v=6"></script>
 <script>
 (function () {
   "use strict";
@@ -101,7 +101,7 @@
       var ctx = await SA.load(q, isFinite(p) ? p : null);
       $("ticker").value = ctx.t;
       render(ctx);
-      setStatus(ctx.priceIsOverride ? "Using your price of " + SA.fmt.money(ctx.price) + "." : ctx.liveSource === "local" && ctx.price ? "Live: filings from the SEC and the Nasdaq quote fetched just now (" + ctx.asOf + ")." : ctx.liveSource === "quotelinks" && ctx.price ? "Filings fetched just now" + (ctx.co.filed ? " (latest report filed " + ctx.co.filed + ")" : "") + ". Price is the last one on file, from " + (ctx.asOf || "an unknown date") + "." : ctx.price ? "Using the last market price on file" + (ctx.asOf ? ", from " + ctx.asOf : "") + "." : "No market price on file for this share. Type one in the price box and analyse again.", !ctx.price);
+      setStatus(ctx.priceIsOverride ? "Using your price of " + SA.fmt.money(ctx.price) + "." : ctx.liveSource === "local" && ctx.price ? "Live: filings from the SEC and the Nasdaq quote fetched just now (" + ctx.asOf + ")." : ctx.liveSource === "quotelinks" && ctx.price ? "Filings fetched just now" + (ctx.co.filed ? " (latest report filed " + ctx.co.filed + ")" : "") + ". Price is the close of " + (ctx.asOf || "an unknown date") + (ctx.priceOld ? ", or up to two days older for this share" : "") + "." : ctx.price ? "Using the last market price on file" + (ctx.asOf ? ", from " + ctx.asOf : "") + "." : "No market price on file for this share. Type one in the price box and analyse again.", !ctx.price);
       if (pushUrl) try { history.replaceState(null, "", "?t=" + encodeURIComponent(ctx.t)); } catch (e) { /* file:// */ }
     } catch (e) {
       current = null; $("company").hidden = true; $("cards").textContent = "";

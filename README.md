@@ -21,7 +21,7 @@ The formulas live in `js/core.js`, one function per method. To add a method, wri
 | Data | Source | When |
 | --- | --- | --- |
 | Company figures (income, balance sheet, cash flow) | [Quotelinks SEC Fundamentals API](https://www.quotelinks.com/api/sec-fundamentals/), rebuilt nightly from SEC EDGAR | Fetched in your browser each time you click Analyse |
-| Share prices and market value | Nasdaq stock screener | GitHub Action, every weekday evening |
+| Share prices and market value | Nasdaq stock list for market value, Nasdaq quote service for the latest close | GitHub Action, every weekday evening |
 | 10-year Treasury yield | US Treasury daily yield curve | GitHub Action, every weekday evening |
 | Greenblatt ranks | Built from prices and SEC filings stored in `data/f` | Only after a local data build (see below) |
 

@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -71,11 +72,13 @@ FIELDS = {
                             "ShortTermBorrowings"]),
     "cash": ("inst", "USD", ["CashAndCashEquivalentsAtCarryingValue",
                              "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]),
+    "gw": ("inst", "USD", ["Goodwill"]),
+    "intang": ("inst", "USD", ["IntangibleAssetsNetExcludingGoodwill", "FiniteLivedIntangibleAssetsNet"]),
     "ppe": ("inst", "USD", ["PropertyPlantAndEquipmentNet",
                             "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"]),
 }
 OUT_FIELDS = ["rev", "ni", "ebit", "gp", "da", "capex", "cfo", "eps", "dps", "sh",
-              "assets", "ca", "cl", "eq", "ltd", "std", "cash", "ppe"]
+              "assets", "ca", "cl", "eq", "ltd", "std", "cash", "ppe", "gw", "intang"]
 
 
 def log(*a):
@@ -268,13 +271,32 @@ def magic_inputs(co, price):
     return ebit / ev, ebit / capital, mcap
 
 
-def fetch_prices():
-    """{ticker: [price, market value, sector, industry]} from the Nasdaq screener."""
-    hdr = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
-           "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9",
-           "Origin": "https://www.nasdaq.com", "Referer": "https://www.nasdaq.com/"}
-    rows = json.loads(curl_get(NASDAQ_URL, hdr))["data"]["rows"]
+NASDAQ_HDR = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+              "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9",
+              "Origin": "https://www.nasdaq.com", "Referer": "https://www.nasdaq.com/"}
+
+
+def fresh_quotes(symbols):
+    """Latest trade for a batch of Nasdaq-style symbols: {normalised ticker: (price, 'YYYY-MM-DD')}.
+    The screener list can run a day or two behind; this quote endpoint does not."""
+    q = "&".join("symbol=" + urllib.parse.quote(sym.lower(), safe="") + "%7cstocks" for sym in symbols)
+    rows = json.loads(curl_get("https://api.nasdaq.com/api/quote/watchlist?" + q, NASDAQ_HDR, timeout=40, tries=2)).get("data") or []
     out = {}
+    for r in rows:
+        try:
+            price = float(str(r.get("lastSalePrice", "")).replace("$", "").replace(",", ""))
+        except ValueError:
+            continue
+        if price > 0 and r.get("symbol"):
+            out[norm_ticker(r["symbol"])] = (price, str(r.get("lastTradeTimestampDateTime") or "")[:10])
+    return out
+
+
+def fetch_prices(refresh=True):
+    """{ticker: [price, market value, sector, industry, trade date or ""]} for NASDAQ/NYSE/AMEX shares.
+    The screener gives the full list with market values; refresh=True then updates every price from the quote endpoint."""
+    rows = json.loads(curl_get(NASDAQ_URL, NASDAQ_HDR))["data"]["rows"]
+    out, raw = {}, {}
     for r in rows:
         try:
             price = float(str(r.get("lastsale", "")).replace("$", "").replace(",", ""))
@@ -286,7 +308,28 @@ def fetch_prices():
             mcap = float(r.get("marketCap") or 0)
         except ValueError:
             mcap = 0.0
-        out[norm_ticker(r["symbol"])] = [price, mcap, (r.get("sector") or "").strip(), (r.get("industry") or "").strip()]
+        t = norm_ticker(r["symbol"])
+        out[t] = [price, mcap, (r.get("sector") or "").strip(), (r.get("industry") or "").strip(), ""]
+        raw[t] = r["symbol"].strip()
+    if refresh:
+        syms, fails = sorted(raw.values()), 0
+        for i in range(0, len(syms), 50):
+            try:
+                got = fresh_quotes(syms[i:i + 50])
+            except Exception as e:  # noqa: BLE001
+                fails += 1
+                if fails >= 8:
+                    log("quote refresh stopped after repeated failures:", e)
+                    break
+                continue
+            for t, (price, day) in got.items():
+                row = out.get(t)
+                if row:
+                    if row[0] > 0:
+                        row[1] = row[1] * price / row[0]   # keep market value in step with the price
+                    row[0], row[4] = price, day
+            time.sleep(0.15)
+        log("prices refreshed:", sum(1 for v in out.values() if v[4]), "of", len(out))
     return out
 
 
@@ -485,11 +528,16 @@ def main():
             for t in rows[i][0]:
                 magic[t] = [ey_r[i], roc_r[i], pos + 1]
         write_json(os.path.join(out, "magic.json"), {"asOf": today, "n": len(rows), "r": dict(sorted(magic.items()))})
+        days = [v[4] for v in prices.values() if v[4]]
+        as_of = max(set(days), key=days.count) if days else today
+        # a third element 0 marks a price that could not be refreshed and may be a day or two old
         write_json(os.path.join(out, "prices.json"),
-                   {"asOf": today, "t10": t10, "t10Date": t10_date,
-                    "p": {t: [v[0], round(v[1])] for t, v in sorted(prices.items())}})
+                   {"asOf": as_of, "built": today, "t10": t10, "t10Date": t10_date,
+                    "p": {t: ([v[0], round(v[1])] if v[4] == as_of or not days else [v[0], round(v[1]), 0])
+                          for t, v in sorted(prices.items())}})
         log("ranked for Greenblatt:", len(rows))
 
+    as_of = locals().get("as_of", today)
     old_status = {}
     try:
         with open(os.path.join(out, "status.json"), encoding="utf8") as f:
@@ -497,7 +545,7 @@ def main():
     except (FileNotFoundError, ValueError):
         pass
     status = {"companies": len(docs),
-              "pricesAsOf": today if sources["prices"] == "ok" else old_status.get("pricesAsOf"),
+              "pricesAsOf": (as_of if sources["prices"] == "ok" else old_status.get("pricesAsOf")),
               "filingsAsOf": today if sources["sec"] == "ok" and not only else old_status.get("filingsAsOf"),
               "sources": sources}
     write_json(os.path.join(out, "status.json"), status)
