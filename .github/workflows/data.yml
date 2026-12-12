@@ -1,0 +1,41 @@
+name: Update data
+
+on:
+  schedule:
+    - cron: "40 22 * * 1-5"   # weekdays, after the US market close
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/**"
+      - ".github/workflows/data.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build data from SEC filings and market prices
+        env:
+          SEC_USER_AGENT: "StockAnalysis (github.com/danielmartinezd/StockAnalysis) danielmartinezd@users.noreply.github.com"
+        run: python3 scripts/build_data.py
+      - name: Commit data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then
+            echo "No data changes"
+          else
+            git commit -q -m "Update data"
+            git pull -q --rebase
+            git push -q
+          fi
