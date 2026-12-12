@@ -723,11 +723,11 @@
 
   SA.methods = [
     { id: "buffett", name: "Buffett", title: "Buffett owner earnings", blurb: "Intrinsic value and margin of safety", run: buffett },
+    { id: "garcia", name: "Garcia", title: "Garcia owner's cash", blurb: "Three scenarios, brought to today", run: garcia },
     { id: "graham", name: "Graham", title: "Graham defensive investor", blurb: "Seven tests and the Graham number", run: graham },
     { id: "lynch", name: "Lynch", title: "Lynch PEG ratio", blurb: "Price against earnings growth", run: lynch },
     { id: "greenblatt", name: "Greenblatt", title: "Greenblatt magic formula", blurb: "Cheap and good, ranked", run: greenblatt },
-    { id: "piotroski", name: "Piotroski", title: "Piotroski F-score", blurb: "Nine signals of financial strength", run: piotroski },
-    { id: "garcia", name: "Garcia", title: "Garcia owner's cash", blurb: "Three scenarios, brought to today", run: garcia }
+    { id: "piotroski", name: "Piotroski", title: "Piotroski F-score", blurb: "Nine signals of financial strength", run: piotroski }
   ];
   SA.methods.forEach(function (m) {
     var inner = m.run;
