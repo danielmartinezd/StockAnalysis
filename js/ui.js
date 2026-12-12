@@ -100,6 +100,16 @@
     return f;
   };
 
+  var aboutCache = null;
+  /* a short plain-language line on what the company does, from data/about.json (written by hand) */
+  UI.about = async function (ctx) {
+    if (!aboutCache) { try { aboutCache = await SA.getJSON("data/about.json"); } catch (e) { aboutCache = {}; } }
+    var t = String(ctx.t || "").toUpperCase(), txt = aboutCache[t];
+    if (txt) return { text: txt, written: true };
+    var ind = ctx.co && (ctx.co.industry || ctx.co.sector);
+    return { text: ind ? "No written description is on file for this company. The SEC classes it as: " + String(ind).toLowerCase() + "." : "", written: false };
+  };
+
   UI.footer = async function (node) {
     node.textContent = "";
     var line = "Company figures are fetched when you click, from the Quotelinks SEC Fundamentals API (rebuilt nightly from SEC EDGAR filings), with Financial Modeling Prep and a stored SEC copy as backups.";

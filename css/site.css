@@ -130,3 +130,4 @@ footer{color:var(--muted);font-size:12.5px;display:flex;flex-direction:column;ga
 .pickrow{display:flex;flex-direction:column;gap:4px;margin-top:10px}
 .pickrow label{font:500 12px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--muted,var(--ink))}
 .pickrow select{width:100%;max-width:420px;padding:8px 10px;background:var(--paper);border:1px solid var(--rule);border-radius:3px;font:500 14px var(--body);color:var(--ink)}
+.about{margin:8px 0 0;font-size:14.5px;line-height:1.5;color:var(--ink);max-width:70ch}

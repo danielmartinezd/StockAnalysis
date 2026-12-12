@@ -6,7 +6,7 @@
 <title>Stock report</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/site.css?v=17">
+<link rel="stylesheet" href="css/site.css?v=18">
 </head>
 <body>
 <div class="wrap">
@@ -23,6 +23,7 @@
       <section class="sheet verdict" aria-live="polite">
         <div class="co"><h2 id="coName"></h2><span class="eyebrow" id="coMeta"></span></div>
         <div id="coFacts"></div>
+        <p class="about" id="coAbout" hidden></p>
         <div class="stamp" id="stamp"></div>
         <p id="why"></p>
         <div class="bars" id="bars"></div>
@@ -68,8 +69,8 @@
   <footer id="foot"></footer>
 </div>
 
-<script src="js/core.js?v=17"></script>
-<script src="js/ui.js?v=17"></script>
+<script src="js/core.js?v=18"></script>
+<script src="js/ui.js?v=18"></script>
 <script>
 (function () {
   "use strict";
@@ -97,6 +98,7 @@
     $("coName").textContent = co.name;
     $("coMeta").textContent = ctx.t + (co.industry ? " · " + co.industry : "");
     var facts = $("coFacts"); facts.textContent = ""; facts.appendChild(UI.companyFacts(ctx));
+    UI.about(ctx).then(function (a) { var n = $("coAbout"); n.textContent = a.text; n.hidden = !a.text; n.title = a.written ? "Written by hand, not from a data feed" : ""; });
     $("stamp").className = "stamp " + (r.state === "na" ? "" : r.state); $("stamp").textContent = r.stamp;
     $("why").textContent = r.summary;
 
