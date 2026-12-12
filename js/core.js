@@ -129,12 +129,18 @@
     }
     var price = ok(priceOverride) && priceOverride > 0 ? priceOverride : listedPrice;
     sh = co.v("sh");
+    /* shares outstanding today: listed market value / listed price when it agrees with the filings, else the filings' diluted count */
+    var shNow = sh;
+    if (listedPrice && listedCap > 0) {
+      var s2 = listedCap / listedPrice;
+      if (!sh || (s2 / sh > 0.6 && s2 / sh < 1.6)) shNow = s2;
+    }
     var lastEnd = co.fy[co.n - 1] || "", stale = !(parseInt(lastEnd.slice(0, 4), 10) >= new Date().getFullYear() - 1);
     var fin = /financ/i.test(co.sector);
     if (fin) notes.push("This is a financial company. Banks and insurers do not fit measures built on working capital, debt and capital spending, so read these results with caution.");
     return {
       co: co, t: t, price: price, listedPrice: listedPrice, priceIsOverride: price !== listedPrice,
-      mcap: price && sh ? price * sh : null,
+      sh: shNow || null, mcap: price && shNow ? price * shNow : null,
       t10: prices && ok(prices.t10) ? prices.t10 / 100 : null, t10Date: prices ? prices.t10Date : null,
       stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
       magic: magic && magic.r && magic.r[t] ? { ey: magic.r[t][0], roc: magic.r[t][1], rank: magic.r[t][2], n: magic.n, asOf: magic.asOf } : null,
@@ -279,7 +285,7 @@
   function buffett(ctx, p) {
     var co = ctx.co, miss = needPrice(ctx);
     if (miss) return miss;
-    var ni = co.v("ni"), da = co.v("da"), capex = avg(co.tail("capex", 3)), sh = co.v("sh");
+    var ni = co.v("ni"), da = co.v("da"), capex = avg(co.tail("capex", 3)), sh = ctx.sh, cfo = co.v("cfo");
     var gr = epsGrowth(co, 5);
     var gDef = gr ? Math.max(0, Math.min(10, Math.round(gr.rate * 200) / 2)) : 4;
     p = p || {};
@@ -292,7 +298,12 @@
       { id: "mos", label: "Margin of safety you require (%)", value: mos * 100, step: 5 }
     ];
     if (ni == null || !sh) return na("Figures missing", "The filings on record lack net income or a share count, so owner earnings cannot be worked out.");
-    var oe = ni + (da || 0) - (capex || 0);
+    /* owner earnings; when depreciation is missing from the data, cash from operations stands in for net income plus non-cash charges */
+    var viaCash = da == null && cfo != null, caveat = "";
+    var oe = viaCash ? cfo - (capex || 0) : ni + (da || 0) - (capex || 0);
+    if (viaCash) caveat = " Depreciation is not in the data for this company, so owner earnings are taken as cash from operations less capital spending.";
+    else if (da == null) caveat = " Depreciation is not in the data for this company, so owner earnings and the value built on them are understated.";
+    if (capex == null) caveat += " Capital spending is not in the data, so owner earnings are overstated.";
     var ev = dcf(oe, g, d, t), iv = ev ? ev.total / sh : null, buy = iv != null ? iv * (1 - mos) : null;
     var actual = iv != null ? (iv - ctx.price) / iv : null;
     var eq = co.v("eq"), rev = co.v("rev"), ltd = co.v("ltd");
@@ -318,7 +329,9 @@
     else if (ctx.price <= buy) { state = "bad"; stamp = "Cheap, weak quality"; summary = "The price is below the buy level of " + money(buy) + ", but the business passes only " + q.passed + " of " + q.counted + " quality tests. Buffett puts business quality before a low price."; }
     else { state = "bad"; stamp = "Does not pass"; summary = "It passes " + q.passed + " of " + q.counted + " quality tests and trades " + (ctx.price > iv ? pct(ctx.price / iv - 1, 0) + " above" : pct(actual, 0) + " below") + " an estimated intrinsic value of " + money(iv) + "."; }
 
-    var work = [pad("Net income", big(ni)), pad("+ Depreciation, amortization", big(da)), pad("- Capital spending (3-yr avg)", big(capex)), pad("= Owner earnings", big(oe))];
+    summary += caveat;
+    var work = viaCash ? [pad("Cash from operations", big(cfo)), pad("- Capital spending (3-yr avg)", big(capex)), pad("= Owner earnings", big(oe))]
+      : [pad("Net income", big(ni)), pad("+ Depreciation, amortization", big(da)), pad("- Capital spending (3-yr avg)", big(capex)), pad("= Owner earnings", big(oe))];
     if (ev) work.push("", pad("Years 1-10, discounted", big(ev.stage)), pad("+ After year 10", big(ev.terminal)), pad("= Value of the business", big(ev.total)), pad("/ Shares", (sh / 1e6).toLocaleString("en-US", { maximumFractionDigits: 0 }) + "M"), pad("= Intrinsic value per share", money(iv)), pad("x (1 - " + pct(mos, 0) + " safety)", money(buy)));
     var table = null;
     if (ev) {
@@ -352,7 +365,7 @@
   function graham(ctx) {
     var co = ctx.co, miss = needPrice(ctx);
     if (miss) return miss;
-    var eps = co.v("eps"), sh = co.v("sh"), eq = co.v("eq"), rev = co.v("rev");
+    var eps = co.v("eps"), sh = ctx.sh, eq = co.v("eq"), rev = co.v("rev");
     var ca = co.v("ca"), cl = co.v("cl"), ltd = co.v("ltd") || 0;
     if (eps == null || !sh) return na("Figures missing", "The filings on record lack earnings per share, so Graham's tests cannot be run.");
     var span = Math.min(10, co.n), e10 = co.tail("eps", span), d10 = co.tail("dps", span);
@@ -485,6 +498,9 @@
     var gm0 = g("gp", 0) != null && g("rev", 0) > 0 ? g("gp", 0) / g("rev", 0) : null, gm1 = g("gp", 1) != null && g("rev", 1) > 0 ? g("gp", 1) / g("rev", 1) : null;
     var at0 = g("rev", 0) != null ? g("rev", 0) / a1 : null, at1 = g("rev", 1) != null && a2 ? g("rev", 1) / a2 : null;
     function both(x, y) { return ok(x) && ok(y) ? x : null; }
+    /* share counts derived from net income / EPS carry the rounding of EPS to a cent */
+    var e0 = Math.abs(g("eps", 0) || 0), e1 = Math.abs(g("eps", 1) || 0);
+    var shTol = 0.005 + (e0 ? 0.005 / e0 : 0) + (e1 ? 0.005 / e1 : 0);
     var y0 = co.year(0), y1 = co.year(1);
     var checks = [
       check("Profitable", "Net income over assets at the start of the year", roa0, roa0 > 0, pct(roa0)),
@@ -493,7 +509,7 @@
       check("Cash from operations exceeds net income", "Profit backed by cash, not accounting accruals", cfo, cfo > ni0, big(cfo - ni0)),
       check("Long-term debt fell against assets", pct(lev1) + " in " + y1, both(lev0, lev1), lev0 <= lev1 && (lev0 < lev1 || lev0 === 0), pct(lev0)),
       check("Current ratio rose", num(cr1, 2) + " in " + y1, both(cr0, cr1), cr0 > cr1, num(cr0, 2)),
-      check("No new shares issued", "Share count against " + y1, both(sh0, sh1), sh0 <= sh1 * 1.005, sh1 ? pct(sh0 / sh1 - 1) : ""),
+      check("No new shares issued", "Diluted share count against " + y1, both(sh0, sh1), sh0 <= sh1 * (1 + shTol), sh1 ? pct(sh0 / sh1 - 1) : ""),
       check("Gross margin rose", pct(gm1) + " in " + y1, both(gm0, gm1), gm0 > gm1, pct(gm0)),
       check("Asset turnover rose", "Sales per dollar of assets, " + num(at1, 2) + " in " + y1, both(at0, at1), at0 > at1, num(at0, 2))
     ];
