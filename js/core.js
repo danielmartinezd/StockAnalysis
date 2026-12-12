@@ -110,6 +110,8 @@
     }
     var co = new Company(doc), notes = [];
     try { magic = await getJSON("data/magic.json"); } catch (e) { /* ranks are optional */ }
+    var hist = null;
+    try { hist = (await getJSON("data/px/" + t + ".json")).px || null; } catch (e) { /* price history is optional */ }
     var row = prices && prices.p ? prices.p[t] : null;
     var listedPrice = row ? row[0] : null, listedCap = row ? row[1] : null;
     var sh = co.v("sh");
@@ -142,7 +144,7 @@
       co: co, t: t, price: price, listedPrice: listedPrice, priceIsOverride: price !== listedPrice,
       sh: shNow || null, mcap: price && shNow ? price * shNow : null,
       t10: prices && ok(prices.t10) ? prices.t10 / 100 : null, t10Date: prices ? prices.t10Date : null,
-      priceOld: !!(row && row[2] === 0) && price === listedPrice, stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
+      px: hist, priceOld: !!(row && row[2] === 0) && price === listedPrice, stale: stale, asOf: prices ? prices.asOf : null, live: !!live, liveSource: live ? (live.source || "local") : null, fin: fin, notes: notes,
       magic: magic && magic.r && magic.r[t] ? { ey: magic.r[t][0], roc: magic.r[t][1], rank: magic.r[t][2], n: magic.n, asOf: magic.asOf } : null,
       magicLoaded: !!magic
     };
@@ -539,12 +541,82 @@
     };
   }
 
+
+  /* ---------- 6. Garcia: ten-year return table ---------- */
+  /* month-end close for the month a period ended in, or the month after or before it */
+  function closeAt(px, end) {
+    if (!px || !end) return null;
+    var y = +end.slice(0, 4), m = +end.slice(5, 7);
+    function key(dm) { var d = new Date(Date.UTC(y, m - 1 + dm, 1)); return d.getUTCFullYear() + "-" + ("0" + (d.getUTCMonth() + 1)).slice(-2); }
+    var v = px[key(0)]; if (!ok(v)) v = px[key(1)]; if (!ok(v)) v = px[key(-1)];
+    return ok(v) ? v : null;
+  }
+  function garcia(ctx, p) {
+    var co = ctx.co, miss = needPrice(ctx);
+    if (miss) return miss;
+    var eps = co.v("eps");
+    if (eps == null) return na("Figures missing", "The filings on record lack earnings per share, so the ten-year projection cannot be run.");
+    if (eps <= 0) return { state: "bad", stamp: "No earnings", summary: "The company lost money over the last twelve months. The table projects today's earnings forward, so it has nothing to work from.", kpis: [], checks: [], work: "", notes: garciaNotes };
+    var gr = epsGrowth(co, 10), peNow = ctx.price / eps;
+    /* average P/E: price at each period end over that period's EPS, for up to ten past periods */
+    var pes = [];
+    for (var b = 0; b < co.n; b++) {
+      var e = co.v("eps", b), c = closeAt(ctx.px, co.fy[co.n - 1 - b]);
+      if (e > 0 && c) { var x = c / e; if (x <= 100) pes.push(x); }
+    }
+    var peAvg = pes.length >= 5 ? avg(pes) : null;
+    p = p || {};
+    var gDef = gr ? Math.round(gr.rate * 1000) / 10 : 0, peDef = Math.round((peAvg != null ? peAvg : peNow) * 10) / 10;
+    var g = (ok(p.g) ? p.g : gDef) / 100, pe = ok(p.pe) ? p.pe : peDef, req = (ok(p.req) ? p.req : 15) / 100;
+    var inputs = [
+      { id: "g", label: "Earnings growth a year, next 10 years (%)", value: g * 100, step: 0.5 },
+      { id: "pe", label: "P/E in 10 years", value: pe, step: 0.5 },
+      { id: "req", label: "Return you require a year (%)", value: req * 100, step: 1 }
+    ];
+    if (!gr && !ok(p.g)) return { state: "na", stamp: "No growth record", summary: "Earnings per share were negative at the start of every period on record, so there is no past growth rate to project. Enter your own growth rate in the report to run the table.", kpis: [], checks: [], work: "", inputs: inputs, notes: garciaNotes };
+    function ret(gg, pp) { var f = eps * Math.pow(1 + gg, 10) * pp; return f > 0 ? Math.pow(f / ctx.price, 0.1) - 1 : null; }
+    var epsF = eps * Math.pow(1 + g, 10), priceF = epsF * pe, cagr = ret(g, pe);
+    var iv = priceF / Math.pow(1 + req, 10), mos = iv > 0 ? (iv - ctx.price) / iv : null;
+    var span = gr ? gr.span : 10;
+    var checks = [
+      check("Expected return of " + pct(req, 0) + " a year or more", "Price in 10 years against today's price", cagr, cagr >= req, pct(cagr)),
+      check("Price below intrinsic value", "Price in 10 years discounted at " + pct(req, 0) + " a year", iv, ctx.price <= iv, money(iv)),
+      record("Earnings per share growth over " + span + " years", "The rate projected forward", gr ? gr.rate : null, gr && gr.rate > 0, gr ? pct(gr.rate) + " a yr" : ""),
+      record("Average P/E over " + pes.length + " past years", "Today's P/E is " + num(peNow), peAvg, peNow <= peAvg, num(peAvg) + "x")
+    ];
+    var good = cagr != null && cagr >= req;
+    var summary = "Earnings of " + money(eps) + " a share growing " + pct(g) + " a year reach " + money(epsF) + " in ten years. At a P/E of " + num(pe) + " that is a share price of " + money(priceF) + ", a return of " + pct(cagr) + " a year from today's " + money(ctx.price) + ". " +
+      (good ? "That beats the " + pct(req, 0) + " a year the method asks for; discounted at that rate the share is worth " + money(iv) + " today." : "The method asks for " + pct(req, 0) + " a year; to earn that, the share would have to cost " + money(iv) + " or less today.");
+    if (peAvg == null && !ok(p.pe)) summary += " No ten-year price history is on file for this share, so today's P/E stands in for the average. Set the P/E yourself in the report.";
+    if (pe > 40 || g > 0.25) summary += " A P/E above 40 or growth above 25% rarely lasts ten years, and Garcia himself warns that the table works badly for such companies.";
+    var gs = [g - 0.03, g, g + 0.03], ps = [pe * 0.75, pe, pe * 1.25];
+    return {
+      state: good ? "good" : "bad", stamp: good ? "Beats the target return" : "Return below target", summary: summary, inputs: inputs, checks: checks,
+      bars: [["Price today", ctx.price, ""], ["Intrinsic value", iv, "iv"]],
+      kpis: [{ label: "Expected return a year", value: pct(cagr), tone: good ? "good" : "bad" }, { label: "Intrinsic value", value: money(iv) }, { label: "Margin of safety", value: mos == null ? "n/a" : pct(mos, 0), tone: mos >= 0 ? "good" : "bad" }],
+      work: [pad("Earnings per share today", money(eps)), pad("x (1 + " + pct(g) + ") ^ 10", money(epsF)), pad("x P/E of " + num(pe), money(priceF) + "  (price in 10 years)"), "", pad("Price today", money(ctx.price)), pad("Return a year", pct(cagr)), "", pad("Price in 10 years", money(priceF)), pad("/ (1 + " + pct(req, 0) + ") ^ 10", money(iv) + "  (intrinsic value)"), pad("Margin of safety", mos == null ? "n/a" : pct(mos, 0))].join("\n"),
+      table: {
+        caption: "Return a year under other assumptions",
+        head: ["P/E in 10 yrs \\ Growth"].concat(gs.map(function (x) { return pct(x); })),
+        rows: ps.map(function (pp) { return [num(pp)].concat(gs.map(function (gg) { var r = ret(gg, pp); return { text: pct(r), tone: r != null && r >= req ? "good" : "" }; })); }),
+        note: "Green cells reach the required return. Past growth and past P/E are the method's two big guesses, so see how far the answer moves when they change."
+      },
+      notes: garciaNotes
+    };
+  }
+  var garciaNotes = [
+    ["Where it comes from", "Bernardo de Garcia, a Spanish financial adviser, explains this table in a public tutorial on his YouTube channel (Bernardo de Garcia - Análisis de Mercados Globales). Take today's earnings, grow them for ten years at the average rate of the last ten, multiply by the average P/E of the last ten years to get a market value ten years out, and work out the yearly return from today's price. He looks for 15% a year. Discounting the future value at that 15% gives an intrinsic value to compare with today's price."],
+    ["How it is applied here", "Per share: earnings per share over the last twelve months, the yearly growth of earnings per share over up to ten years (he prefers per-share figures because they capture buybacks), and the average of the P/E at each of the last ten period ends, skipping loss years and P/Es above 100. He works from forward P/Es; this page uses trailing ones, the only ones the free data allows. Ten-year price history is stored for the 1,000 largest listed companies; for others today's P/E stands in until you set your own."],
+    ["Limits", "This method leans entirely on the past ten years repeating. Garcia says so himself: it suits steady companies and works badly for ones like Tesla or Amazon whose P/E has swung widely, and he lowers the P/E by hand when the average looks inflated. He also offers a separate video on intrinsic value behind an email sign-up; this page is built from the public tutorial only and may differ from that video. Dividends are not counted."]
+  ];
+
   SA.methods = [
     { id: "buffett", name: "Buffett", title: "Buffett owner earnings", blurb: "Intrinsic value and margin of safety", run: buffett },
     { id: "graham", name: "Graham", title: "Graham defensive investor", blurb: "Seven tests and the Graham number", run: graham },
     { id: "lynch", name: "Lynch", title: "Lynch PEG ratio", blurb: "Price against earnings growth", run: lynch },
     { id: "greenblatt", name: "Greenblatt", title: "Greenblatt magic formula", blurb: "Cheap and good, ranked", run: greenblatt },
-    { id: "piotroski", name: "Piotroski", title: "Piotroski F-score", blurb: "Nine signals of financial strength", run: piotroski }
+    { id: "piotroski", name: "Piotroski", title: "Piotroski F-score", blurb: "Nine signals of financial strength", run: piotroski },
+    { id: "garcia", name: "Garcia", title: "Garcia 10-year return", blurb: "Projected return against a 15% target", run: garcia }
   ];
   SA.methods.forEach(function (m) {
     var inner = m.run;

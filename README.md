@@ -13,6 +13,7 @@ Live site: https://danielmartinezd.github.io/StockAnalysis/
 | Lynch PEG ratio | Is the P/E justified by earnings growth? | PEG is 1 or less |
 | Greenblatt magic formula | Is it both cheap (earnings yield) and good (return on capital)? | Combined rank is in the top 10% of ranked companies |
 | Piotroski F-score | Are the finances getting stronger? | 7 or more of the 9 signals pass |
+| Garcia 10-year return | If earnings keep growing and the P/E returns to its ten-year average, what does the share return a year? | Projected return is 15% a year or more |
 
 The formulas live in `js/core.js`, one function per method. To add a method, write a function that returns `{state, stamp, summary, kpis, checks, work, notes}` and add it to `SA.methods`; the overview and the report page pick it up.
 
@@ -23,6 +24,7 @@ The formulas live in `js/core.js`, one function per method. To add a method, wri
 | Company figures (income, balance sheet, cash flow) | [Quotelinks SEC Fundamentals API](https://www.quotelinks.com/api/sec-fundamentals/), rebuilt nightly from SEC EDGAR | Fetched in your browser each time you click Analyse |
 | Share prices and market value | Nasdaq stock list for market value, Nasdaq quote service for the latest close | GitHub Action, every weekday evening |
 | 10-year Treasury yield | US Treasury daily yield curve | GitHub Action, every weekday evening |
+| Ten years of month-end prices, 1,000 largest companies (for the Garcia average P/E) | Nasdaq price history | GitHub Action, every Saturday |
 | Greenblatt ranks | Built from prices and SEC filings stored in `data/f` | Only after a local data build (see below) |
 
 Clicking Analyse on the live site needs no setup: the figures come straight from the API (free, no key) and cover the last twelve months reported, up to the company's latest quarterly filing. The Quotelinks API is free for personal, non-commercial use and does not allow redistribution, so its data is never stored in this repo.
