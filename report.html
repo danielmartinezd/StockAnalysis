@@ -170,7 +170,7 @@
     /* methods without their own assumptions still get the price box */
     render(true); $("inputsBox").hidden = false; tabs();
   }).catch(function (e) {
-    $("status").textContent = e && e.code === "no_data" ? "The data files have not been built yet. See the README." : "\"" + ticker + "\" is not in the data. Go back and search by company name.";
+    $("status").textContent = e && e.code === "no_data" ? "No company filings are loaded yet. See the README." : "\"" + ticker + "\" is not in the data. Go back and search by company name.";
     $("status").className = "status err";
   });
 })();

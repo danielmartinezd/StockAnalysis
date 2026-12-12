@@ -82,7 +82,7 @@
     try { doc = await getJSON("data/f/" + t + ".json"); }
     catch (e) {
       var built = true;
-      try { await getJSON("data/status.json"); } catch (e2) { built = false; }
+      try { built = (await getJSON("data/status.json")).companies > 0; } catch (e2) { built = false; }
       throw { code: built ? "not_found" : "no_data" };
     }
     var co = new Company(doc), notes = [];

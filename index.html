@@ -105,7 +105,7 @@
       if (pushUrl) try { history.replaceState(null, "", "?t=" + encodeURIComponent(ctx.t)); } catch (e) { /* file:// */ }
     } catch (e) {
       current = null; $("company").hidden = true; $("cards").textContent = "";
-      if (e && e.code === "no_data") { setStatus("The data files have not been built yet. Run scripts/build_data.py on your computer and push the data folder (see the README).", true); }
+      if (e && e.code === "no_data") { setStatus("No company filings are loaded yet. Run scripts/build_data.py on your computer and push the data folder (see the README).", true); }
       else {
         var hits = [];
         try { hits = await SA.search(q); } catch (e2) { /* no index */ }
